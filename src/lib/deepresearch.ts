@@ -16,10 +16,12 @@ export interface DeepResearchProgress {
   pagesFailed: number
   claimsVerified: number
   currentActivity: string
+  roundsCompleted?: number
 }
 
 export type DeepResearchEvent =
   | { type: 'run'; runId: string }
+  | { type: 'resumed'; runId: string; fromPhase: string; roundsCompleted: number }
   | { type: 'phase'; phase: string; detail: string }
   | { type: 'progress'; progress: DeepResearchProgress }
   | { type: 'query'; query: string; index: number; total: number }
@@ -42,6 +44,7 @@ export interface DeepResearchOptions {
   maxPages?: number
   scope?: 'auto' | 'anonymous' | 'mine'
   signal?: AbortSignal
+  resumeRunId?: string
 }
 
 const SUPERDEEP_ROUNDS = 3
@@ -212,32 +215,123 @@ export async function* deepResearch(
   opts: DeepResearchOptions
 ): AsyncGenerator<DeepResearchEvent> {
   const mode: DeepResearchMode = opts.mode
-  const rounds = mode === 'superdeep' ? Math.max(1, Math.min(opts.depth ?? SUPERDEEP_ROUNDS, 5)) : RESEARCH_ROUNDS
+  let rounds = mode === 'superdeep' ? Math.max(1, Math.min(opts.depth ?? SUPERDEEP_ROUNDS, 5)) : RESEARCH_ROUNDS
   const maxPages = Math.min(opts.maxPages ?? (mode === 'superdeep' ? 12 : 6), 24)
 
-  const run = await db.researchRun.create({
-    data: { question, mode, depth: rounds, status: 'running' },
-  })
-  yield { type: 'run', runId: run.id }
+  interface PersistedPage {
+    url: string
+    title: string
+    publishedDate?: string | null
+    fetchedAt?: string
+    text?: string
+  }
+
+  let runId: string
+  let plan: ResearchPlan | null = null
+  let restoredSources: SearchResult[] = []
+  let restoredPages: PersistedPage[] = []
+  let restoredClaims: Array<{ claim: string; confidence: string; sources: number[]; outdated?: boolean }> = []
+  let startRound = 1
+
+  if (opts.resumeRunId) {
+    const existing = await db.researchRun.findUnique({ where: { id: opts.resumeRunId } })
+    if (!existing) throw new Error('Run to resume was not found')
+    if (!['cancelled', 'error', 'running'].includes(existing.status)) {
+      throw new Error(`Run cannot be resumed (status: ${existing.status})`)
+    }
+    if (existing.status === 'running') {
+      const active = (globalThis as unknown as { __aihubResearchRuns?: Map<string, AbortController> }).__aihubResearchRuns
+      if (active?.has(existing.id)) throw new Error('Run is still active and cannot be resumed')
+    }
+    if (existing.mode) {
+      const resumeMode = existing.mode === 'superdeep' ? 'superdeep' : 'research'
+      rounds = resumeMode === 'superdeep' ? Math.max(1, Math.min(existing.depth ?? SUPERDEEP_ROUNDS, 5)) : RESEARCH_ROUNDS
+    }
+    runId = existing.id
+    if (existing.plan) {
+      try {
+        const parsed = JSON.parse(existing.plan) as ResearchPlan
+        if (parsed && Array.isArray(parsed.queries) && parsed.queries.length > 0) plan = parsed
+      } catch {
+        plan = null
+      }
+    }
+    if (existing.sources) {
+      try {
+        const parsed = JSON.parse(existing.sources) as SearchResult[]
+        if (Array.isArray(parsed)) restoredSources = parsed.filter((s) => s && typeof s.url === 'string')
+      } catch {
+        restoredSources = []
+      }
+    }
+    if (existing.findings) {
+      try {
+        const parsed = JSON.parse(existing.findings) as { claims?: unknown; pages?: unknown }
+        if (Array.isArray(parsed.claims)) {
+          restoredClaims = parsed.claims.filter(
+            (c): c is { claim: string; confidence: string; sources: number[]; outdated?: boolean } =>
+              !!c && typeof (c as { claim?: unknown }).claim === 'string'
+          )
+        }
+        if (Array.isArray(parsed.pages)) restoredPages = parsed.pages as PersistedPage[]
+      } catch {
+        restoredClaims = []
+        restoredPages = []
+      }
+    }
+    if (existing.progress) {
+      try {
+        const parsed = JSON.parse(existing.progress) as { roundsCompleted?: number }
+        startRound = Math.max(1, Math.floor(parsed.roundsCompleted ?? 0) + 1)
+      } catch {
+        startRound = 1
+      }
+    }
+    if (startRound > rounds && existing.status !== 'done') {
+      startRound = rounds
+    }
+  } else {
+    const run = await db.researchRun.create({
+      data: { question, mode, depth: rounds, status: 'running' },
+    })
+    runId = run.id
+  }
+
+  yield { type: 'run', runId }
 
   const progress: DeepResearchProgress = {
     phase: 'planning',
     phaseDetail: 'Analyzing the question and creating a research plan',
     queriesPerformed: [],
-    sourcesDiscovered: 0,
-    pagesOpened: 0,
+    sourcesDiscovered: restoredSources.length,
+    pagesOpened: restoredPages.length,
     pagesFailed: 0,
-    claimsVerified: 0,
+    claimsVerified: restoredClaims.filter((c) => c.confidence !== 'uncertain').length,
     currentActivity: 'Planning the research',
   }
   const persist = async (data: Partial<{ status: string; phase: string; plan: string; sources: string; findings: string; report: string; progress: string; error: string }>) => {
-    await db.researchRun.update({ where: { id: run.id }, data: { ...data, progress: JSON.stringify(progress) } })
+    await db.researchRun.update({ where: { id: runId }, data: { ...data, progress: JSON.stringify(progress) } })
   }
 
   try {
-    yield { type: 'phase', phase: 'Phase 1 — Understand the question', detail: 'Creating a research plan' }
+    if (opts.resumeRunId) {
+      await db.researchRun.update({
+        where: { id: runId },
+        data: { status: 'running', error: null, progress: JSON.stringify({ ...progress, roundsCompleted: startRound - 1 }) },
+      })
+      yield {
+        type: 'resumed',
+        runId,
+        fromPhase: startRound > rounds ? 'reporting' : `round ${startRound}/${rounds}`,
+        roundsCompleted: startRound - 1,
+      }
+    }
+
+    yield { type: 'phase', phase: 'Phase 1 — Understand the question', detail: plan ? 'Restored research plan from checkpoint' : 'Creating a research plan' }
     progress.currentActivity = 'Planning the research'
-    const plan = await planResearch(question, opts)
+    if (!plan) {
+      plan = await planResearch(question, opts)
+    }
     await persist({ phase: 'planned', plan: JSON.stringify(plan) })
     yield { type: 'progress', progress: { ...progress } }
 
@@ -254,12 +348,21 @@ export async function* deepResearch(
     }
     pushQueries(plan.queries)
 
-    const sources: SearchResult[] = []
-    const pages: FetchedPage[] = []
-    const seenSource = new Set<string>()
-    const claims: Array<{ claim: string; confidence: string; sources: number[]; outdated?: boolean }> = []
+    const sources: SearchResult[] = restoredSources
+    const pages: FetchedPage[] = restoredPages.map((p) => ({
+      url: p.url,
+      finalUrl: p.url,
+      title: p.title,
+      text: p.text ?? '',
+      publishedDate: p.publishedDate ?? null,
+      fetchedAt: p.fetchedAt ?? new Date().toISOString(),
+      bytes: p.text?.length ?? 0,
+    }))
+    const seenSource = new Set(sources.map((s) => s.url))
+    const seenPage = new Set(pages.map((p) => p.url))
+    const claims: Array<{ claim: string; confidence: string; sources: number[]; outdated?: boolean }> = restoredClaims
 
-    for (let round = 1; round <= rounds; round++) {
+    for (let round = startRound; round <= rounds; round++) {
       if (opts.signal?.aborted) throw new Error('Research cancelled')
       yield {
         type: 'phase',
@@ -294,12 +397,13 @@ export async function* deepResearch(
       progress.phase = 'reading'
       progress.currentActivity = 'Opening and reading webpages'
 
-      const toOpen = sources.filter((s) => !pages.some((p) => p.url === s.url)).slice(0, maxPages)
+      const toOpen = sources.filter((s) => !seenPage.has(s.url)).slice(0, maxPages)
       for (const s of toOpen) {
         if (opts.signal?.aborted) throw new Error('Research cancelled')
         try {
           const page = await fetchPage(s.url, opts.signal)
           pages.push(page)
+          seenPage.add(page.url)
           progress.pagesOpened++
           yield { type: 'page', url: page.url, title: page.title, ok: true }
         } catch (err) {
@@ -332,7 +436,9 @@ export async function* deepResearch(
       for (const c of roundClaims.slice(0, 6)) {
         yield { type: 'finding', claim: c.claim, confidence: c.confidence, sources: c.sources }
       }
-      await persist({ findings: JSON.stringify({ claims, pages: pages.map((p) => ({ url: p.url, title: p.title, publishedDate: p.publishedDate })) }) })
+      await persist({ findings: JSON.stringify({ claims, pages: pages.map((p) => ({ url: p.url, title: p.title, publishedDate: p.publishedDate, fetchedAt: p.fetchedAt, text: p.text.slice(0, 20_000) })) }) })
+      progress.roundsCompleted = round
+      await persist({ phase: `round-${round}-done` })
       yield { type: 'progress', progress: { ...progress } }
 
       if (round < rounds) {
@@ -350,7 +456,7 @@ export async function* deepResearch(
     const report = await writeReport(question, plan, pages, claims, opts)
     await persist({ status: 'done', phase: 'done', report })
     yield { type: 'report', text: report }
-    yield { type: 'done', runId: run.id, report }
+    yield { type: 'done', runId, report }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error'
     const cancelled = opts.signal?.aborted || message === 'Research cancelled'

@@ -26,10 +26,10 @@ One intelligent assistant across **Ollama (local), OpenAI (ChatGPT), Anthropic (
 - **Free search for verification** — Tavily or Brave Search free tiers power the Web search toggle and claim verification. With no key configured, verification falls back to **anonymous Wikipedia search** (official MediaWiki API, no key, no cost); the verification note always states which search provider ran, so keyed and anonymous verification are clearly distinguishable.
 
 ### Advanced internet search
-- Anonymous Wikipedia (official MediaWiki API: search + page extracts) and keyed Tavily/Brave, with **multi-query searches**, **webpage fetching and text extraction** (title, publication-date detection, 1.5 MB/15 s limits), **result deduplication**, **10-minute caches** for pages and searches, per-query delays (rate limiting), automatic fallback (keyed → anonymous), and graceful per-query failure handling.
+- Anonymous multi-provider search — **Wikipedia/MediaWiki** (search + page extracts), **Stack Exchange**, **arXiv**, and **Hacker News** (all official keyless APIs) merged with deduplication — plus keyed Tavily/Brave, with **multi-query searches**, **webpage fetching and text extraction** (title, publication-date detection, 1.5 MB/15 s limits), **result deduplication**, **10-minute caches** for pages and searches, per-query delays (rate limiting), automatic fallback (keyed → anonymous), and graceful per-provider failure handling.
 
 ### Additional capabilities
-- **Conversation export** — download any conversation as Markdown or plain text (`/api/chats/[id]/export?format=md|txt`); the chat header has an export button. (PDF export is not built in — use your browser's print-to-PDF on the exported file.)
+- **Conversation export** — download any conversation as Markdown, plain text, or a dependency-free generated PDF (`/api/chats/[id]/export?format=md|txt|pdf`); the chat header has an export button.
 - **Research history** — every research/superdeep run is persisted with status, plan, sources, findings and report, and can be reopened from the research page.
 - **Agent task history** — agent tasks persist goal, permission, plan, execution log and result.
 
@@ -109,15 +109,15 @@ src/lib/
 
 - **OAuth**: not available for these providers' inference APIs (see note above); API keys only. Agent workspaces never touch browser cookies or session tokens.
 - **Anonymous AI providers**: no major commercial LLM API offers keyless inference, so anonymous mode is limited to genuinely keyless options — local Ollama models. No unofficial "free endpoint" lists are used, and AI Hub never claims anonymous access to a provider that actually requires authentication.
-- **Anonymous search** uses Wikipedia's official public API; it covers encyclopedic topics well but is not a general web index — connect a free Tavily or Brave key for broader coverage.
+- **Anonymous search** fans out over four officially documented, keyless APIs — Wikipedia/MediaWiki, Stack Exchange, arXiv, and Hacker News (Algolia) — and merges results with deduplication; each provider can fail without breaking the others. It is still not a general web index, so connect a free Tavily or Brave key for full-web coverage.
 - **Voice input** uses the browser's Web Speech API (Chromium browsers, requires the browser's own speech service; no server-side speech processing).
 - **Ollama model pulls** stream progress from your local Ollama server; download speed and disk usage depend entirely on your machine.
 - **Multimodal**: chat is text-only in this version; file attachments are text files inlined as context.
 - **Quotas**: most providers do not expose remaining quota via API; AI Hub tracks actual usage itself and surfaces provider-reported numbers only when headers are present.
 - **Free-tier figures** in the catalog are indicative and verified at writing time (per-entry `verifiedAt` dates); they change frequently and are never treated as guaranteed.
-- **SUPERDEEP resume**: every phase is checkpointed to the database and viewable in history, but an interrupted run is re-run from the start rather than resumed mid-pipeline.
+- **SUPERDEEP resume**: every round is checkpointed to the database (plan, discovered sources, opened pages with extracted text, extracted claims, completed-round count). An interrupted or errored run can be resumed from the Research page (`▶ Resume`) and continues from its last completed round instead of restarting; work within an in-flight round that had not yet been checkpointed is redone.
 - **Research/agent quality**: planning, claim extraction and report writing run through the router's selected model with deterministic fallbacks (clearly labeled in the report when a model is unavailable); report depth depends on the models you have available.
-- **Agent scope**: server-side tools only — workspace-sandboxed file operations, an allowlisted command runner, and SSRF-guarded web access; it executes a plan → tools → summary pipeline, not long interactive shell sessions.
+- **Agent scope**: server-side tools only — workspace-sandboxed file operations, a strictly allowlisted command runner (no shell ever invoked: commands are tokenized, shell metacharacters are rejected, `cat`/`node`/`python3` arguments must stay inside the workspace), and SSRF-guarded web access (private ranges, IPv6 locals, CGNAT and DNS-resolved private addresses are blocked; redirects are re-validated on every hop). It executes a plan → tools → summary pipeline, not long interactive shell sessions.
 - **Parallel execution**: ensemble answers are collected concurrently per model but the pipeline awaits each before judging; heavy parallelism is bounded by the ensemble cap.
 - **No cost guarantee**: Zero Cost mode blocks known paid providers, but ultimate responsibility for provider terms and billing stays with the account owner — verify tier status on each provider's official docs.
 

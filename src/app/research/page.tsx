@@ -65,13 +65,14 @@ export default function ResearchPage() {
     loadHistory();
   }, [loadHistory]);
 
-  async function start() {
+  async function start(opts?: { resumeRunId?: string }) {
+    const resumeRunId = opts?.resumeRunId;
     const q = question.trim();
-    if (!q || running) return;
+    if ((!q && !resumeRunId) || running) return;
     setError(null);
     setRunning(true);
     setProgress(null);
-    setPhases([]);
+    setPhases(resumeRunId ? [`Resuming run ${resumeRunId.slice(0, 8)} from its last completed phase…`] : []);
     setSources([]);
     setReport("");
     const controller = new AbortController();
@@ -80,10 +81,13 @@ export default function ResearchPage() {
       const res = await fetch("/api/research", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: q, mode, depth }),
+        body: JSON.stringify({ question: q, mode, depth, ...(resumeRunId ? { resumeRunId } : {}) }),
         signal: controller.signal,
       });
-      if (!res.ok || !res.body) throw new Error(`Request failed (${res.status})`);
+      if (!res.ok || !res.body) {
+        const detail = await res.json().catch(() => null);
+        throw new Error((detail as { error?: string } | null)?.error ?? `Request failed (${res.status})`);
+      }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -106,6 +110,11 @@ export default function ResearchPage() {
             continue;
           }
           if (ev === "run") setRunId(data.runId as string);
+          else if (ev === "resumed")
+            setPhases((prev) => [
+              ...prev,
+              `Resumed from checkpoint (rounds already completed: ${data.roundsCompleted ?? 0}, continuing at ${data.fromPhase ?? "next phase"})`,
+            ]);
           else if (ev === "phase") setPhases((prev) => [...prev, `${data.phase} — ${data.detail}`]);
           else if (ev === "progress") setProgress(data.progress as Progress);
           else if (ev === "sources") {
@@ -137,6 +146,19 @@ export default function ResearchPage() {
     if (runId) await fetch(`/api/research/${runId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "cancel" }) }).catch(() => {});
     abortRef.current?.abort();
     setRunning(false);
+  }
+
+  async function resumeRun(id: string) {
+    if (running) return;
+    const res = await fetch(`/api/research/${id}`).catch(() => null);
+    if (res?.ok) {
+      const run = await res.json();
+      setQuestion(run.question ?? "");
+      setMode(run.mode === "superdeep" ? "superdeep" : "research");
+      setReport(run.report ?? "");
+      setSources(run.sources ?? []);
+    }
+    await start({ resumeRunId: id });
   }
 
   async function openRun(id: string) {
@@ -211,7 +233,7 @@ export default function ResearchPage() {
         )}
         <div className="mt-3 flex items-center gap-2">
           <button
-            onClick={start}
+            onClick={() => start()}
             disabled={running || !question.trim()}
             className="rounded-xl bg-accent px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
           >
@@ -286,16 +308,27 @@ export default function ResearchPage() {
           <h2 className="mb-2 text-sm font-semibold">Past runs</h2>
           <div className="space-y-1.5">
             {history.map((h) => (
-              <button
-                key={h.id}
-                onClick={() => openRun(h.id)}
-                className="flex w-full items-center justify-between rounded-xl border border-gray-200 px-3 py-2 text-left text-xs transition-colors hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-900"
-              >
-                <span className="truncate">{h.question}</span>
-                <span className="ml-3 shrink-0 text-[10px] text-gray-400">
-                  {h.mode} · {h.status} · {new Date(h.createdAt).toLocaleDateString()}
-                </span>
-              </button>
+              <div key={h.id} className="flex items-center gap-2">
+                <button
+                  onClick={() => openRun(h.id)}
+                  className="flex min-w-0 flex-1 items-center justify-between rounded-xl border border-gray-200 px-3 py-2 text-left text-xs transition-colors hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-900"
+                >
+                  <span className="truncate">{h.question}</span>
+                  <span className="ml-3 shrink-0 text-[10px] text-gray-400">
+                    {h.mode} · {h.status} · {new Date(h.createdAt).toLocaleDateString()}
+                  </span>
+                </button>
+                {h.status !== "done" && (
+                  <button
+                    onClick={() => resumeRun(h.id)}
+                    disabled={running}
+                    title="Continue this run from its last completed phase"
+                    className="shrink-0 rounded-lg border border-gray-200 px-2 py-1 text-[10px] transition-colors hover:bg-gray-50 disabled:opacity-40 dark:border-gray-800 dark:hover:bg-gray-900"
+                  >
+                    ▶ Resume
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         </div>

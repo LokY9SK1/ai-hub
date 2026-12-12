@@ -1,11 +1,11 @@
 import { promises as fs } from 'fs'
 import path from 'path'
-import { spawn } from 'child_process'
 import { db } from '@/lib/db'
 import { completeOnce, selectCandidates } from '@/lib/orchestrator'
 import type { ChatMessage } from '@/lib/providers/types'
 import { parseJsonSafe } from '@/lib/providers/types'
 import { fetchPage, multiSearch } from '@/lib/research'
+import { runCommand } from '@/lib/agent-commands'
 
 export type AgentPermission = 'readonly' | 'ask' | 'authorized'
 
@@ -30,6 +30,18 @@ function safeWorkspacePath(workspace: string, relative: string): string {
   return target
 }
 
+async function assertRealPathInside(workspace: string, target: string): Promise<void> {
+  try {
+    const real = await fs.realpath(target)
+    const realWorkspace = await fs.realpath(workspace)
+    if (real !== realWorkspace && !real.startsWith(realWorkspace + path.sep)) {
+      throw new Error('Path escapes the workspace via a symbolic link')
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('escapes the workspace')) throw err
+  }
+}
+
 async function listFilesRecursive(root: string, dir = '', depth = 0): Promise<string[]> {
   if (depth > 5) return []
   const entries = await fs.readdir(path.join(root, dir), { withFileTypes: true })
@@ -43,23 +55,6 @@ async function listFilesRecursive(root: string, dir = '', depth = 0): Promise<st
   return files
 }
 
-const ALLOWED_COMMAND_PREFIXES = ['npm test', 'npm run lint', 'npm run build', 'node ', 'python3 ', 'ls', 'cat ']
-
-async function runCommand(workspace: string, command: string): Promise<{ stdout: string; stderr: string; code: number | null }> {
-  const trimmed = command.trim()
-  if (!ALLOWED_COMMAND_PREFIXES.some((p) => trimmed.startsWith(p))) {
-    throw new Error(`Command not allowed. Permitted: ${ALLOWED_COMMAND_PREFIXES.join(', ')}`)
-  }
-  return new Promise((resolve, reject) => {
-    const child = spawn(trimmed, [], { cwd: workspace, shell: '/bin/sh', timeout: 60_000, env: { ...process.env, AIHUB_SANDBOX: '1' } })
-    let stdout = ''
-    let stderr = ''
-    child.stdout?.on('data', (d) => (stdout = (stdout + d).slice(-8000)))
-    child.stderr?.on('data', (d) => (stderr = (stderr + d).slice(-4000)))
-    child.on('error', reject)
-    child.on('close', (code) => resolve({ stdout, stderr, code }))
-  })
-}
 
 interface ToolContext {
   workspace: string
@@ -96,6 +91,9 @@ async function executeTool(
     }
     case 'read_file': {
       const target = safeWorkspacePath(ctx.workspace, str('path'))
+      const stat = await fs.stat(target)
+      if (stat.size > 5_000_000) throw new Error('File too large to read (max 5 MB)')
+      await assertRealPathInside(ctx.workspace, target)
       const content = await fs.readFile(target, 'utf8')
       ctx.collected.filesRead++
       return content.slice(0, 30_000)
@@ -108,6 +106,7 @@ async function executeTool(
       const approved = ctx.permission === 'authorized' ? true : await ctx.requestConfirm('write_file', args)
       if (!approved) throw new Error('The user declined this file change.')
       await fs.mkdir(path.dirname(target), { recursive: true })
+      await assertRealPathInside(ctx.workspace, target)
       await fs.writeFile(target, content, 'utf8')
       ctx.collected.filesWritten++
       return { written: str('path'), bytes: Buffer.byteLength(content) }
@@ -115,6 +114,9 @@ async function executeTool(
     case 'delete_file': {
       if (ctx.permission !== 'authorized') throw new Error('delete_file requires "authorized" permission')
       const target = safeWorkspacePath(ctx.workspace, str('path'))
+      await assertRealPathInside(ctx.workspace, target)
+      const stat = await fs.stat(target)
+      if (stat.isDirectory()) throw new Error('Refusing to delete a directory; only files can be deleted')
       const approved = await ctx.requestConfirm('delete_file', args)
       if (!approved) throw new Error('The user declined this deletion.')
       await fs.unlink(target)
@@ -125,7 +127,7 @@ async function executeTool(
       const command = str('command').slice(0, 300)
       const approved = await ctx.requestConfirm('run_command', args)
       if (!approved) throw new Error('The user declined this command.')
-      const result = await runCommand(ctx.workspace, command)
+      const result = await runCommand(ctx.workspace, command, ctx.signal)
       ctx.collected.commandsRun++
       return result
     }

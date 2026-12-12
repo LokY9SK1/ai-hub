@@ -1,5 +1,6 @@
 import { getSearchConfig, getSearchApiKey } from '@/lib/settings'
 import { ProviderError } from '@/lib/providers/types'
+import { assertPublicHost } from '@/lib/netguard'
 
 export interface SearchResult {
   title: string
@@ -131,6 +132,149 @@ async function searchWikipedia(query: string, signal?: AbortSignal): Promise<Sea
   return results
 }
 
+/**
+ * Anonymous, keyless search via the Stack Exchange API (official public API,
+ * documented anonymous access with a per-IP quota). Returns Q&A hits for
+ * technical queries.
+ */
+async function searchStackExchange(query: string, signal?: AbortSignal): Promise<SearchResult[]> {
+  const endpoint = new URL('https://api.stackexchange.com/2.3/search/advanced')
+  endpoint.searchParams.set('order', 'relevance')
+  endpoint.searchParams.set('sort', 'relevance')
+  endpoint.searchParams.set('q', query)
+  endpoint.searchParams.set('pagesize', '5')
+  endpoint.searchParams.set('site', 'stackoverflow')
+  const res = await fetch(endpoint.toString(), {
+    headers: { 'User-Agent': PAGE_UA },
+    signal,
+  })
+  if (!res.ok) {
+    throw new ProviderError(`Stack Exchange search failed (${res.status})`, res.status)
+  }
+  const json = (await res.json()) as {
+    items?: Array<{ title?: string; link?: string; score?: number; creation_date?: number; tags?: string[] }>
+  }
+  return (json.items ?? [])
+    .filter((r) => r.link)
+    .map((r) => ({
+      title: r.title ?? r.link!,
+      url: r.link!,
+      snippet: `Stack Overflow question${typeof r.score === 'number' ? ` (score ${r.score})` : ''}${
+        r.tags?.length ? ` [${r.tags.slice(0, 4).join(', ')}]` : ''
+      }`,
+      ...(typeof r.creation_date === 'number' ? { publishedDate: new Date(r.creation_date * 1000).toISOString().slice(0, 10) } : {}),
+    }))
+}
+
+/**
+ * Anonymous, keyless search via the official arXiv API (Atom feed,
+ * export.arxiv.org). Covers preprints in physics, math, CS and related fields.
+ */
+async function searchArxiv(query: string, signal?: AbortSignal): Promise<SearchResult[]> {
+  const endpoint = new URL('https://export.arxiv.org/api/query')
+  endpoint.searchParams.set('search_query', `all:${query}`)
+  endpoint.searchParams.set('start', '0')
+  endpoint.searchParams.set('max_results', '5')
+  endpoint.searchParams.set('sortBy', 'relevance')
+  const res = await fetch(endpoint.toString(), {
+    headers: { 'User-Agent': PAGE_UA },
+    signal,
+  })
+  if (!res.ok) {
+    throw new ProviderError(`arXiv search failed (${res.status})`, res.status)
+  }
+  const xml = await res.text()
+  const results: SearchResult[] = []
+  const entryRe = /<entry>([\s\S]*?)<\/entry>/g
+  let m: RegExpExecArray | null
+  while ((m = entryRe.exec(xml)) && results.length < 5) {
+    const entry = m[1]
+    const pick = (tag: string) => entry.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, 'i'))?.[1]?.trim()
+    const id = pick('id')
+    const title = pick('title')?.replace(/\s+/g, ' ')
+    const summary = pick('summary')?.replace(/\s+/g, ' ')
+    const published = pick('published')
+    if (id && title) {
+      results.push({
+        title,
+        url: id,
+        snippet: (summary ?? '').slice(0, 600),
+        ...(published ? { publishedDate: published.slice(0, 10) } : {}),
+      })
+    }
+  }
+  return results
+}
+
+/**
+ * Anonymous, keyless search via the Hacker News Algolia API (official public
+ * API, no credentials). Useful for tech news, discussions and first-hand
+ * practitioner perspectives.
+ */
+async function searchHackerNews(query: string, signal?: AbortSignal): Promise<SearchResult[]> {
+  const endpoint = new URL('https://hn.algolia.com/api/v1/search')
+  endpoint.searchParams.set('query', query)
+  endpoint.searchParams.set('hitsPerPage', '5')
+  const res = await fetch(endpoint.toString(), {
+    headers: { 'User-Agent': PAGE_UA },
+    signal,
+  })
+  if (!res.ok) {
+    throw new ProviderError(`Hacker News search failed (${res.status})`, res.status)
+  }
+  const json = (await res.json()) as {
+    hits?: Array<{ title?: string; story_title?: string; url?: string; objectID?: string; points?: number; created_at?: string; comment_text?: string }>
+  }
+  return (json.hits ?? [])
+    .map((r) => ({
+      title: r.title ?? r.story_title ?? `HN discussion ${r.objectID ?? ''}`.trim(),
+      url: r.url ?? (r.objectID ? `https://news.ycombinator.com/item?id=${r.objectID}` : ''),
+      snippet: `Hacker News discussion${typeof r.points === 'number' ? ` (${r.points} points)` : ''}${r.comment_text ? `: ${r.comment_text.replace(/\s+/g, ' ').slice(0, 300)}` : ''}`,
+      ...(r.created_at ? { publishedDate: r.created_at.slice(0, 10) } : {}),
+    }))
+    .filter((r) => r.url)
+    .slice(0, 5)
+}
+
+/**
+ * Anonymous search fans out over several officially documented, keyless APIs
+ * (Wikipedia/MediaWiki, Stack Exchange, arXiv, Hacker News) and merges the
+ * results with deduplication. A provider failing never blocks the others.
+ */
+async function searchAnonymous(query: string, signal?: AbortSignal): Promise<SearchOutcome> {
+  const providers: Array<{ name: string; run: () => Promise<SearchResult[]> }> = [
+    { name: 'wikipedia', run: () => searchWikipedia(query, signal) },
+    { name: 'stackexchange', run: () => searchStackExchange(query, signal) },
+    { name: 'arxiv', run: () => searchArxiv(query, signal) },
+    { name: 'hackernews', run: () => searchHackerNews(query, signal) },
+  ]
+  const settled = await Promise.allSettled(providers.map((p) => p.run()))
+  const merged: SearchResult[] = []
+  const seen = new Set<string>()
+  const okProviders: string[] = []
+  const failed: string[] = []
+  settled.forEach((s, i) => {
+    if (s.status === 'fulfilled') {
+      okProviders.push(providers[i].name)
+      for (const r of s.value) {
+        const key = normalizeForDedup(r.url)
+        if (seen.has(key)) continue
+        seen.add(key)
+        merged.push(r)
+      }
+    } else {
+      failed.push(providers[i].name)
+    }
+  })
+  if (okProviders.length === 0 && failed.length > 0) {
+    throw new ProviderError(`All anonymous search providers failed (${failed.join(', ')})`)
+  }
+  return {
+    provider: `${okProviders.join('+')} (anonymous)${failed.length ? `; failed: ${failed.join(', ')}` : ''}`,
+    results: merged,
+  }
+}
+
 export async function searchWeb(query: string, signal?: AbortSignal): Promise<SearchOutcome> {
   const cfg = await getSearchConfig()
   const apiKey = await getSearchApiKey()
@@ -139,26 +283,10 @@ export async function searchWeb(query: string, signal?: AbortSignal): Promise<Se
       cfg.provider === 'brave' ? await searchBrave(apiKey, query, signal) : await searchTavily(apiKey, query, signal)
     return { provider: cfg.provider, results }
   }
-  const results = await searchWikipedia(query, signal)
-  return { provider: 'wikipedia (anonymous)', results }
+  return searchAnonymous(query, signal)
 }
 
 const PAGE_UA = 'AI-Hub/1.0 (local self-hosted research assistant; respects robots-driven rate limits)'
-
-function isPrivateHost(hostname: string): boolean {
-  const h = hostname.toLowerCase()
-  if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true
-  if (h === '::1' || h === '[::1]') return true
-  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])]
-    if (a === 10 || a === 127 || a === 0) return true
-    if (a === 169 && b === 254) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-  }
-  return false
-}
 
 export interface FetchedPage {
   url: string
@@ -182,6 +310,8 @@ const pageCache = new Map<string, { page: FetchedPage; at: number }>()
 const PAGE_CACHE_TTL_MS = 10 * 60_000
 const MAX_PAGE_BYTES = 1_500_000
 
+const MAX_REDIRECTS = 5
+
 export async function fetchPage(rawUrl: string, signal?: AbortSignal): Promise<FetchedPage> {
   let url: URL
   try {
@@ -190,7 +320,6 @@ export async function fetchPage(rawUrl: string, signal?: AbortSignal): Promise<F
     throw new PageFetchError('Invalid URL')
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new PageFetchError('Only http(s) URLs are allowed')
-  if (isPrivateHost(url.hostname)) throw new PageFetchError('Access to private network addresses is blocked')
 
   const cached = pageCache.get(url.toString())
   if (cached && Date.now() - cached.at < PAGE_CACHE_TTL_MS) return cached.page
@@ -200,11 +329,39 @@ export async function fetchPage(rawUrl: string, signal?: AbortSignal): Promise<F
   const onOuterAbort = () => controller.abort()
   signal?.addEventListener('abort', onOuterAbort, { once: true })
   try {
-    const res = await fetch(url.toString(), {
-      headers: { 'User-Agent': PAGE_UA, Accept: 'text/html,application/xhtml+xml,text/plain' },
-      redirect: 'follow',
-      signal: controller.signal,
-    })
+    let currentUrl = url.toString()
+    let res: Response | null = null
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      let hopUrl: URL
+      try {
+        hopUrl = new URL(currentUrl)
+      } catch {
+        throw new PageFetchError('Invalid redirect URL')
+      }
+      if (hopUrl.protocol !== 'http:' && hopUrl.protocol !== 'https:') {
+        throw new PageFetchError('Only http(s) URLs are allowed')
+      }
+      await assertPublicHost(hopUrl.hostname)
+      const hopRes = await fetch(hopUrl.toString(), {
+        headers: { 'User-Agent': PAGE_UA, Accept: 'text/html,application/xhtml+xml,text/plain' },
+        redirect: 'manual',
+        signal: controller.signal,
+      })
+      if (hopRes.status >= 300 && hopRes.status < 400) {
+        const location = hopRes.headers.get('location')
+        if (!location) throw new PageFetchError(`Redirect without location (${hopRes.status})`, hopRes.status)
+        if (hop === MAX_REDIRECTS) throw new PageFetchError('Too many redirects', hopRes.status)
+        try {
+          currentUrl = new URL(location, hopUrl).toString()
+        } catch {
+          throw new PageFetchError('Invalid redirect URL')
+        }
+        continue
+      }
+      res = hopRes
+      break
+    }
+    if (!res) throw new PageFetchError('Too many redirects')
     if (!res.ok) throw new PageFetchError(`Page returned ${res.status}`, res.status)
     const contentType = res.headers.get('content-type') ?? ''
     if (!/text\/|xml|json/.test(contentType)) throw new PageFetchError(`Unsupported content type: ${contentType}`)
