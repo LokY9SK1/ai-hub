@@ -63,7 +63,7 @@ export interface AccountCandidate {
   reasons: string[]
 }
 
-function isCircuitAvailable(a: { circuitOpen: boolean; cooldownUntil: Date | null }): boolean {
+export function isCircuitAvailable(a: { circuitOpen: boolean; cooldownUntil: Date | null }): boolean {
   if (!a.circuitOpen) return true
   return !a.cooldownUntil || a.cooldownUntil.getTime() <= Date.now()
 }

@@ -38,3 +38,6 @@ next-env.d.ts
 # ai-hub local data
 /prisma/db/
 .env
+
+# agent/project workspaces
+prisma/workspace/

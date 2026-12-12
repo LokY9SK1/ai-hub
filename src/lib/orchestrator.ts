@@ -1,4 +1,6 @@
 import { classify, routeWithFallback, selectCandidates } from '@/lib/router'
+
+export { selectCandidates }
 import type { AccountCandidate } from '@/lib/router'
 import { searchWeb } from '@/lib/research'
 import type { SearchResult } from '@/lib/research'
@@ -76,7 +78,7 @@ interface Completion {
   candidate: AccountCandidate
 }
 
-async function completeOnce(
+export async function completeOnce(
   messages: ChatMessage[],
   candidates: AccountCandidate[],
   signal: AbortSignal | undefined,

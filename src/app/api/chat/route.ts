@@ -106,8 +106,10 @@ export async function POST(req: NextRequest) {
             } else {
               send('status', { text: 'Web search returned no results; continuing without sources.' })
             }
-          } catch {
-            send('status', { text: 'Web search failed; continuing without sources.' })
+          } catch (err) {
+            send('status', {
+              text: `Web search failed (${err instanceof Error ? err.message.slice(0, 120) : 'unknown error'}); continuing without sources.`,
+            })
           }
         }
 

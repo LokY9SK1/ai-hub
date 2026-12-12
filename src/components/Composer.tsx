@@ -210,6 +210,37 @@ export default function Composer({
             </button>
           )}
 
+          <button
+            onClick={() => {
+              const q = value.trim();
+              window.location.href = q ? `/research?question=${encodeURIComponent(q)}` : "/research";
+            }}
+            className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-900"
+            title="Open Research mode with this text"
+          >
+            🔎 Research
+          </button>
+          <button
+            onClick={() => {
+              const q = value.trim();
+              window.location.href = q ? `/research?question=${encodeURIComponent(q)}&mode=superdeep` : "/research?mode=superdeep";
+            }}
+            className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-900"
+            title="Open SUPERDEEP research with this text"
+          >
+            🧠 Superdeep
+          </button>
+          <button
+            onClick={() => {
+              const q = value.trim();
+              window.location.href = q ? `/agent?goal=${encodeURIComponent(q)}` : "/agent";
+            }}
+            className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-900"
+            title="Open the Agent with this task"
+          >
+            🤖 Agent
+          </button>
+
           {mode === "max" && (
             <span className="hidden text-[11px] text-gray-400 sm:inline">
               Multiple models · independent judge · live verification · synthesis

@@ -4,6 +4,17 @@ One intelligent assistant across **Ollama (local), OpenAI (ChatGPT), Anthropic (
 
 ## Features
 
+### Four modes
+1. **CHAT** — the everyday assistant (Fast / Max Accuracy / manual model, web search, voice, agents' prompts, Library, export).
+2. **RESEARCH** (`/research`) — fast internet research: multiple queries, webpage reading, deduplicated sources, claim extraction and a cited report.
+3. **SUPERDEEP** (`/research`, SUPERDEEP tab) — maximum-depth multi-phase research: planning → multi-round searching → source reading → claim verification with cross-domain checks → additional research rounds → a comprehensive cited report (executive summary, findings, contradictions, uncertainties, source list). Live progress panel shows every query, discovered source, opened/failed page and verified claim — all real, never fabricated. Configurable depth (1–5 rounds), per-request timeouts, cancellation, and persisted checkpoints (plan, sources, findings, report) per run.
+4. **AGENT** (`/agent`) — an autonomous task executor: it plans steps (via the best available model), then executes tools — `search_web`, `read_page`, `list_files`, `read_file`, and (with permission) `write_file`, `delete_file`, `run_command` inside a **sandboxed project workspace**. Three permission levels: read-only, ask-before-change, authorized-in-workspace. Destructive actions (delete, commands) always require per-action confirmation; commands are allowlisted (`npm test`, `npm run lint`, `node`, `python3`, …) and run only inside the workspace with a timeout. Live plan/step/log panels show exactly what ran; running tasks can be cancelled.
+
+### Projects (`/projects`)
+- Create projects with descriptions; each gets its own file workspace (`AIHUB_WORKSPACE` directory, gitignored)
+- Create, view, edit and delete project files; link conversations (DB relation) and run agents inside a project's workspace
+- Agent file access is strictly path-contained — path traversal is rejected (verified by test)
+
 ### Anonymous & authenticated usage
 - **Anonymous mode** — open AI Hub and chat immediately: no registration, no email, no API keys, no payment. Keyless providers (local Ollama) answer, and web research runs through anonymous Wikipedia search (official public API). A single Settings choice ("Provider access") switches between **Anonymous mode**, **My connected providers** (only your own API-key accounts), and **Automatic** (both, with fallback) — Automatic is the default and never requires an account.
 - **Never silently paid** — in every mode, Zero Cost protection (below) applies; anonymous usage can only reach keyless free providers, and manual selection of a keyed or paid provider in Anonymous mode is rejected with an explanation.
@@ -13,6 +24,14 @@ One intelligent assistant across **Ollama (local), OpenAI (ChatGPT), Anthropic (
 - **Tier transparency** — every provider is labeled Free / Trial credits / Paid, with a note on its actual quota model and the date the tier was verified against official documentation.
 - **Ollama integration** — connect a local Ollama install (no API key, works offline): installed models with on-disk size and estimated RAM (~1.2 × model size), your hardware summary, per-model hardware-fit recommendations, model suggestions, and one-click model download with live progress (`ollama pull` streaming). Ollama models participate in Fast mode, Max Accuracy mode and fallback like any cloud provider — with $0 cost.
 - **Free search for verification** — Tavily or Brave Search free tiers power the Web search toggle and claim verification. With no key configured, verification falls back to **anonymous Wikipedia search** (official MediaWiki API, no key, no cost); the verification note always states which search provider ran, so keyed and anonymous verification are clearly distinguishable.
+
+### Advanced internet search
+- Anonymous Wikipedia (official MediaWiki API: search + page extracts) and keyed Tavily/Brave, with **multi-query searches**, **webpage fetching and text extraction** (title, publication-date detection, 1.5 MB/15 s limits), **result deduplication**, **10-minute caches** for pages and searches, per-query delays (rate limiting), automatic fallback (keyed → anonymous), and graceful per-query failure handling.
+
+### Additional capabilities
+- **Conversation export** — download any conversation as Markdown or plain text (`/api/chats/[id]/export?format=md|txt`); the chat header has an export button. (PDF export is not built in — use your browser's print-to-PDF on the exported file.)
+- **Research history** — every research/superdeep run is persisted with status, plan, sources, findings and report, and can be reopened from the research page.
+- **Agent task history** — agent tasks persist goal, permission, plan, execution log and result.
 
 ### Providers & accounts
 - **Multi-account per provider** — connect any number of independently configured accounts per provider (e.g. three OpenAI keys), each with its own name, priority, enable/disable state, base-URL override, and independent usage tracking.
@@ -88,7 +107,7 @@ src/lib/
 
 ## Known limitations
 
-- **OAuth**: not available for these providers' inference APIs (see note above); API keys only.
+- **OAuth**: not available for these providers' inference APIs (see note above); API keys only. Agent workspaces never touch browser cookies or session tokens.
 - **Anonymous AI providers**: no major commercial LLM API offers keyless inference, so anonymous mode is limited to genuinely keyless options — local Ollama models. No unofficial "free endpoint" lists are used, and AI Hub never claims anonymous access to a provider that actually requires authentication.
 - **Anonymous search** uses Wikipedia's official public API; it covers encyclopedic topics well but is not a general web index — connect a free Tavily or Brave key for broader coverage.
 - **Voice input** uses the browser's Web Speech API (Chromium browsers, requires the browser's own speech service; no server-side speech processing).
@@ -96,6 +115,9 @@ src/lib/
 - **Multimodal**: chat is text-only in this version; file attachments are text files inlined as context.
 - **Quotas**: most providers do not expose remaining quota via API; AI Hub tracks actual usage itself and surfaces provider-reported numbers only when headers are present.
 - **Free-tier figures** in the catalog are indicative and verified at writing time (per-entry `verifiedAt` dates); they change frequently and are never treated as guaranteed.
+- **SUPERDEEP resume**: every phase is checkpointed to the database and viewable in history, but an interrupted run is re-run from the start rather than resumed mid-pipeline.
+- **Research/agent quality**: planning, claim extraction and report writing run through the router's selected model with deterministic fallbacks (clearly labeled in the report when a model is unavailable); report depth depends on the models you have available.
+- **Agent scope**: server-side tools only — workspace-sandboxed file operations, an allowlisted command runner, and SSRF-guarded web access; it executes a plan → tools → summary pipeline, not long interactive shell sessions.
 - **Parallel execution**: ensemble answers are collected concurrently per model but the pipeline awaits each before judging; heavy parallelism is bounded by the ensemble cap.
 - **No cost guarantee**: Zero Cost mode blocks known paid providers, but ultimate responsibility for provider terms and billing stays with the account owner — verify tier status on each provider's official docs.
 
