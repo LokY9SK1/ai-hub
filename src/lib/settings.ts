@@ -56,3 +56,16 @@ export async function setMaxParticipants(n: number) {
     update: { value: String(clamped) },
   })
 }
+
+export async function isZeroCostMode(): Promise<boolean> {
+  const row = await db.setting.findUnique({ where: { key: 'zeroCost' } })
+  return row ? row.value === 'true' : true
+}
+
+export async function setZeroCostMode(on: boolean) {
+  await db.setting.upsert({
+    where: { key: 'zeroCost' },
+    create: { key: 'zeroCost', value: on ? 'true' : 'false' },
+    update: { value: on ? 'true' : 'false' },
+  })
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export interface ModelOption {
   key: string;
@@ -11,6 +11,17 @@ export interface ModelOption {
 }
 
 export type Mode = "fast" | "max";
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
 
 export default function Composer({
   value,
@@ -26,6 +37,8 @@ export default function Composer({
   onModelSelect,
   onFileContent,
   status,
+  webSearch,
+  onWebSearchChange,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -40,9 +53,54 @@ export default function Composer({
   onModelSelect: (key: string) => void;
   onFileContent: (name: string, content: string) => void;
   status: string | null;
+  webSearch: boolean;
+  onWebSearchChange: (on: boolean) => void;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const recRef = useRef<{ stop: () => void } | null>(null);
+  const [listening, setListening] = useState(false);
+  const [voiceSupported, setVoiceSupported] = useState(false);
+
+  useEffect(() => {
+    const w = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
+    setVoiceSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
+  }, []);
+
+  function toggleMic() {
+    if (listening) {
+      recRef.current?.stop();
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+    };
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) return;
+    const rec = new Ctor();
+    rec.lang = navigator.language || "en-US";
+    rec.interimResults = false;
+    rec.continuous = false;
+    rec.onresult = (e) => {
+      const text = Array.from(e.results)
+        .map((r) => r[0].transcript)
+        .join(" ")
+        .trim();
+      if (text) onChange((value ? value + " " : "") + text);
+    };
+    rec.onend = () => {
+      setListening(false);
+      recRef.current = null;
+    };
+    rec.onerror = () => {
+      setListening(false);
+      recRef.current = null;
+    };
+    recRef.current = rec;
+    setListening(true);
+    rec.start();
+  }
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -125,6 +183,32 @@ export default function Composer({
           >
             📎 Attach
           </button>
+
+          <button
+            onClick={() => onWebSearchChange(!webSearch)}
+            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              webSearch
+                ? "border-accent bg-accent/10 text-accent"
+                : "border-gray-200 text-gray-500 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-900"
+            }`}
+            title="Search the web for supporting sources before answering (requires a free Tavily or Brave key in Settings)"
+          >
+            🔎 Web search {webSearch ? "on" : "off"}
+          </button>
+
+          {voiceSupported && (
+            <button
+              onClick={toggleMic}
+              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                listening
+                  ? "border-red-300 bg-red-50 text-red-600 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
+                  : "border-gray-200 text-gray-500 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-900"
+              }`}
+              title={listening ? "Stop voice input" : "Voice input (browser speech recognition)"}
+            >
+              {listening ? "● Listening…" : "🎙 Voice"}
+            </button>
+          )}
 
           {mode === "max" && (
             <span className="hidden text-[11px] text-gray-400 sm:inline">

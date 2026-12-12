@@ -16,8 +16,6 @@ export async function POST(req: NextRequest) {
   const priority = typeof body?.priority === 'number' ? Math.max(0, Math.min(100, body.priority)) : 50
   const catalogSlug = typeof body?.catalogSlug === 'string' ? body.catalogSlug : null
 
-  if (!apiKey) return NextResponse.json({ error: 'apiKey required' }, { status: 400 })
-
   let provider = await db.provider.findUnique({ where: { slug: providerSlug } })
 
   if (!provider && catalogSlug) {
@@ -25,10 +23,23 @@ export async function POST(req: NextRequest) {
     if (!entry) return NextResponse.json({ error: 'Unknown catalog entry' }, { status: 400 })
     await ensureSeeded()
     provider = await db.provider.create({
-      data: { slug: entry.slug, name: entry.name, custom: true, baseUrl: entry.baseUrl, notes: entry.notes },
+      data: {
+        slug: entry.slug,
+        name: entry.name,
+        custom: true,
+        baseUrl: entry.baseUrl,
+        notes: entry.notes,
+        paid: entry.kind === 'trial',
+        tier: entry.kind === 'trial' ? 'trial' : 'free',
+        tierNote: entry.notes,
+        verifiedAt: entry.verifiedAt,
+      },
     })
   }
   if (!provider) return NextResponse.json({ error: 'Unknown provider' }, { status: 404 })
+  if (!apiKey && !provider.noKeyRequired) {
+    return NextResponse.json({ error: 'apiKey required' }, { status: 400 })
+  }
 
   const account = await db.account.create({
     data: {
@@ -36,8 +47,8 @@ export async function POST(req: NextRequest) {
       name,
       priority,
       baseUrl,
-      encryptedKey: encryptSecret(apiKey),
-      keyHint: keyHint(apiKey),
+      encryptedKey: apiKey ? encryptSecret(apiKey) : null,
+      keyHint: apiKey ? keyHint(apiKey) : null,
     },
   })
   return NextResponse.json({ id: account.id, name: account.name, providerId: provider.id })

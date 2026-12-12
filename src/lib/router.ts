@@ -113,12 +113,21 @@ export async function selectCandidates(opts: {
 > {
   const { taskType, complexity, filter } = opts
   const excluded = new Set(opts.excludeAccountIds ?? [])
+  const zeroCost = await import('@/lib/settings').then((m) => m.isZeroCostMode())
   const providers = await db.provider.findMany({
     where: {
       ...(filter?.providerSlug ? { slug: filter.providerSlug } : {}),
+      ...(zeroCost && !filter?.providerSlug ? { paid: false } : {}),
       ...(opts.includeUnavailable
         ? {}
-        : { accounts: { some: { enabled: true, encryptedKey: { not: null } } } }),
+        : {
+            accounts: {
+              some: {
+                OR: [{ encryptedKey: { not: null } }, { provider: { noKeyRequired: true } }],
+                enabled: true,
+              },
+            },
+          }),
     },
     include: { accounts: true, models: true },
   })
@@ -129,12 +138,13 @@ export async function selectCandidates(opts: {
     if (!def && !p.custom) continue
     const defaultPriority = p.custom ? 50 : def!.defaultPriority
     for (const account of p.accounts) {
+      const hasKey = Boolean(account.encryptedKey) || p.noKeyRequired
       let accountAvailable = true
       let accountReason: string | undefined
       if (excluded.has(account.id)) {
         accountAvailable = false
         accountReason = 'excluded from this run'
-      } else if (!account.encryptedKey) {
+      } else if (!hasKey) {
         accountAvailable = false
         accountReason = 'no API key connected'
       } else if (!account.enabled) {
@@ -143,9 +153,33 @@ export async function selectCandidates(opts: {
       } else if (!isCircuitAvailable(account)) {
         accountAvailable = false
         accountReason = `cooling down until ${account.cooldownUntil?.toISOString() ?? 'later'} after repeated failures`
+      } else if (zeroCost && p.paid) {
+        accountAvailable = false
+        accountReason = 'Zero Cost mode: this provider bills per request'
+      } else if (zeroCost && p.freeModelFilter) {
+        accountReason = undefined
       }
       for (const m of p.models) {
         if (filter?.modelId && m.modelId !== filter.modelId) continue
+        if (zeroCost && p.freeModelFilter && !m.modelId.includes(p.freeModelFilter)) {
+          rows.push({
+            candidate: {
+              accountId: account.id,
+              accountName: account.name,
+              providerId: p.id,
+              providerSlug: p.slug,
+              providerName: p.name,
+              modelRowId: m.id,
+              modelId: m.modelId,
+              modelLabel: m.label,
+              score: 0,
+              reasons: [],
+            },
+            available: false,
+            reason: `Zero Cost mode: only "${p.freeModelFilter}" models are free on this provider`,
+          })
+          continue
+        }
         const strengths = m.strengths.split(',').map((s) => s.trim())
         const reasons: string[] = []
         let score = account.priority + defaultPriority * 0.2
@@ -313,9 +347,12 @@ async function attemptCandidate(
   signal: AbortSignal | undefined
 ): Promise<{ stream: AsyncGenerator<StreamChunk>; usage: { tokensIn: number; tokensOut: number; cost: number; latencyMs: number } }> {
   const def = PROVIDER_DEFS.find((d) => d.slug === c.providerSlug)
-  const account = await db.account.findUnique({ where: { id: c.accountId } })
-  if (!account?.encryptedKey) throw new ProviderError('Account has no API key', 401)
-  const apiKey = decryptSecret(account.encryptedKey)
+  const account = await db.account.findUnique({ where: { id: c.accountId }, include: { provider: true } })
+  if (!account) throw new ProviderError('Account not found', 404)
+  if (!account.encryptedKey && !account.provider.noKeyRequired) {
+    throw new ProviderError('Account has no API key', 401)
+  }
+  const apiKey = account.encryptedKey ? decryptSecret(account.encryptedKey) : 'local'
   const adapter = def?.adapter ?? openAICompatibleAdapter
 
   const started = Date.now()
@@ -331,7 +368,7 @@ async function attemptCandidate(
         messages,
         model: c.modelId,
         apiKey,
-        baseUrl: account.baseUrl ?? def?.baseUrl ?? null,
+        baseUrl: account.baseUrl ?? def?.baseUrl ?? account.provider.baseUrl ?? null,
         signal,
       })) {
         if (chunk.type === 'delta') textLen += chunk.text.length

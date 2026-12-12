@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { getSearchConfig, setSearchConfig, getMaxParticipants, setMaxParticipants } from '@/lib/settings'
+import { getSearchConfig, setSearchConfig, getMaxParticipants, setMaxParticipants, isZeroCostMode, setZeroCostMode } from '@/lib/settings'
 import { FREE_PROVIDER_CATALOG } from '@/lib/providers/catalog'
 
 export const runtime = 'nodejs'
@@ -9,12 +9,14 @@ export const dynamic = 'force-dynamic'
 export async function GET() {
   const cfg = await getSearchConfig()
   const maxParticipants = await getMaxParticipants()
+  const zeroCost = await isZeroCostMode()
   const providers = await db.provider.findMany({ include: { models: true, accounts: true } })
   const connectedProviders = providers.filter((p) => p.accounts.some((a) => a.encryptedKey && a.enabled))
   return NextResponse.json({
     search: cfg
       ? { provider: cfg.provider, connected: true }
       : { provider: null, connected: false },
+    zeroCost,
     maxParticipants,
     summary: {
       catalogProviders: FREE_PROVIDER_CATALOG.length + 4,
@@ -53,6 +55,14 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'value must be a positive number' }, { status: 400 })
     }
     await setMaxParticipants(n)
+    return NextResponse.json({ ok: true })
+  }
+
+  if (action === 'setZeroCost') {
+    if (typeof body?.value !== 'boolean') {
+      return NextResponse.json({ error: 'value (boolean) required' }, { status: 400 })
+    }
+    await setZeroCostMode(body.value)
     return NextResponse.json({ ok: true })
   }
 

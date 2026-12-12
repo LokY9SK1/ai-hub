@@ -48,11 +48,16 @@ function fmt(n: number) {
 
 export default function StatsPage() {
   const [data, setData] = useState<StatsData | null>(null);
+  const [zeroCost, setZeroCost] = useState<boolean | null>(null);
 
   useEffect(() => {
     fetch("/api/stats")
       .then((r) => (r.ok ? r.json() : null))
       .then(setData)
+      .catch(() => {});
+    fetch("/api/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setZeroCost(Boolean(d.zeroCost)))
       .catch(() => {});
   }, []);
 
@@ -82,6 +87,20 @@ export default function StatsPage() {
           provider reports. Quota numbers marked “provider-reported” come from provider rate-limit response headers and
           are only shown when a provider actually exposes them.
         </p>
+
+        {zeroCost !== null && (
+          <p
+            className={`mt-3 rounded-lg px-3 py-2 text-xs font-medium ${
+              zeroCost
+                ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                : "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+            }`}
+          >
+            {zeroCost
+              ? "Zero Cost mode is ON — only genuinely free providers are used; paid APIs are blocked."
+              : "Zero Cost mode is OFF — paid providers may be used. You can re-enable it in Settings."}
+          </p>
+        )}
 
         {!data ? (
           <p className="mt-8 text-sm text-gray-400">Loading…</p>

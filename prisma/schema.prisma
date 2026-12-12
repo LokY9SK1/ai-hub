@@ -10,16 +10,32 @@ datasource db {
 }
 
 model Provider {
-  id        String    @id @default(cuid())
-  slug      String    @unique
-  name      String
-  custom    Boolean   @default(false)
-  baseUrl   String?
-  notes     String?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  models    Model[]
-  accounts  Account[]
+  id              String    @id @default(cuid())
+  slug            String    @unique
+  name            String
+  custom          Boolean   @default(false)
+  baseUrl         String?
+  notes           String?
+  paid            Boolean   @default(false)
+  tier            String    @default("free")
+  tierNote        String?
+  verifiedAt      DateTime?
+  noKeyRequired   Boolean   @default(false)
+  freeModelFilter String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  models          Model[]
+  accounts        Account[]
+}
+
+model Agent {
+  id           String   @id @default(cuid())
+  name         String
+  systemPrompt String
+  modelId      String?
+  providerSlug String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 }
 
 model Account {
@@ -84,6 +100,7 @@ model Message {
   tokensOut    Int      @default(0)
   cost         Float    @default(0)
   latencyMs    Int      @default(0)
+  starred      Boolean  @default(false)
   createdAt    DateTime @default(now())
 }
 

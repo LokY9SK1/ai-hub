@@ -31,6 +31,11 @@ export async function GET() {
       slug: p.slug,
       name: p.name,
       custom: p.custom,
+      paid: p.paid,
+      tier: p.tier,
+      tierNote: p.tierNote,
+      verifiedAt: p.verifiedAt,
+      noKeyRequired: p.noKeyRequired,
       notes: p.notes,
       defaultBaseUrl: p.baseUrl,
       catalog:
@@ -80,12 +85,17 @@ export async function POST(req: NextRequest) {
     )
   }
   await ensureSeeded()
+  const paid = body?.paid !== false
   const slug = `custom-${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`
   const provider = await db.provider.create({
     data: {
       slug,
       name,
       custom: true,
+      paid,
+      tier: paid ? 'paid' : 'free',
+      tierNote: paid ? null : 'Custom provider marked free by the user; verify against official documentation.',
+      verifiedAt: new Date().toISOString().slice(0, 10),
       baseUrl: baseUrl.replace(/\/$/, ''),
       notes: typeof body?.notes === 'string' ? body.notes.slice(0, 500) : null,
     },

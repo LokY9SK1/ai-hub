@@ -25,8 +25,18 @@ export default function ChatPage() {
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("fast");
   const [selectedModel, setSelectedModel] = useState("");
+  const [webSearch, setWebSearch] = useState(false);
+  const [agents, setAgents] = useState<Array<{ id: string; name: string; systemPrompt: string }>>([]);
+  const [selectedAgent, setSelectedAgent] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  const SUGGESTIONS = [
+    { icon: "💡", title: "Explain a concept", prompt: "Explain how transformer attention works, with a small example." },
+    { icon: "🧩", title: "Solve a problem", prompt: "I have a bug: my React useEffect runs twice. What are the causes and fixes?" },
+    { icon: "✍️", title: "Write something", prompt: "Write a concise product update announcing our new dark mode." },
+    { icon: "🔬", title: "Deep accuracy", prompt: "Compare the trade-offs of SQLite vs PostgreSQL for a small SaaS app." },
+  ];
 
   const loadChats = useCallback(async (q = "") => {
     try {
@@ -69,6 +79,10 @@ export default function ChatPage() {
   useEffect(() => {
     loadChats();
     loadProviders();
+    fetch("/api/agents")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setAgents(d.agents ?? []))
+      .catch(() => {});
   }, [loadChats, loadProviders]);
 
   useEffect(() => {
@@ -92,6 +106,18 @@ export default function ChatPage() {
     setActiveChatId(null);
     setMessages([]);
     setError(null);
+  }
+
+  async function renameChat(id: string) {
+    const current = chats.find((c) => c.id === id)?.title ?? "";
+    const title = window.prompt("Rename conversation", current)?.trim();
+    if (!title || title === current) return;
+    const res = await fetch(`/api/chats/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    }).catch(() => null);
+    if (res?.ok) loadChats();
   }
 
   async function deleteChat(id: string) {
@@ -131,8 +157,9 @@ export default function ChatPage() {
     abortRef.current = controller;
 
     try {
-      const body: Record<string, unknown> = { chatId: activeChatId, message: text, mode };
+      const body: Record<string, unknown> = { chatId: activeChatId, message: text, mode, webSearch };
       if (opts?.regenerate) body.regenerate = true;
+      if (selectedAgent) body.agentId = selectedAgent;
       if (selectedModel) {
         const [providerSlug, modelId] = selectedModel.split(":");
         body.providerSlug = providerSlug;
@@ -260,6 +287,33 @@ export default function ChatPage() {
           <h1 className="flex-1 truncate text-sm font-semibold">
             {chats.find((c) => c.id === activeChatId)?.title ?? "New chat"}
           </h1>
+          {activeChatId && (
+            <button
+              onClick={() => renameChat(activeChatId)}
+              className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-300"
+              title="Rename conversation"
+              aria-label="Rename conversation"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+              </svg>
+            </button>
+          )}
+          {agents.length > 0 && (
+            <select
+              value={selectedAgent}
+              onChange={(e) => setSelectedAgent(e.target.value)}
+              className="hidden rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs text-gray-600 outline-none focus:border-accent dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 sm:block"
+              title="Use an agent's system prompt for this conversation"
+            >
+              <option value="">No agent</option>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  Agent: {a.name}
+                </option>
+              ))}
+            </select>
+          )}
           {connectedCount !== null && (
             <span
               className={`hidden rounded-full px-2.5 py-1 text-[11px] font-medium sm:inline ${
@@ -296,6 +350,20 @@ export default function ChatPage() {
                     Connect your first account →
                   </a>
                 )}
+                <div className="mt-8 grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
+                  {SUGGESTIONS.map((s) => (
+                    <button
+                      key={s.title}
+                      onClick={() => send(s.prompt)}
+                      className="rounded-xl border border-gray-200 bg-white p-3 text-left transition-all hover:-translate-y-0.5 hover:border-accent hover:shadow-sm dark:border-gray-800 dark:bg-gray-900 dark:hover:border-accent"
+                    >
+                      <p className="text-sm font-medium">
+                        {s.icon} {s.title}
+                      </p>
+                      <p className="mt-0.5 line-clamp-2 text-xs text-gray-500 dark:text-gray-400">{s.prompt}</p>
+                    </button>
+                  ))}
+                </div>
               </div>
             ) : (
               messages.map((m, i) => (
@@ -334,6 +402,8 @@ export default function ChatPage() {
           onModelSelect={setSelectedModel}
           onFileContent={attachFile}
           status={status}
+          webSearch={webSearch}
+          onWebSearchChange={setWebSearch}
         />
       </main>
     </div>

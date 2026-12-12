@@ -1,8 +1,14 @@
 # AI Hub — Unified AI Platform
 
-One intelligent assistant across **OpenAI (ChatGPT), Anthropic (Claude), Google (Gemini), DeepSeek, and any OpenAI-compatible provider** — with multi-account support, smart routing, automatic fallback, multi-model reasoning, independent evaluation, web verification, and answer synthesis.
+One intelligent assistant across **Ollama (local), OpenAI (ChatGPT), Anthropic (Claude), Google (Gemini), DeepSeek, Groq, OpenRouter, GitHub Models, Mistral and any OpenAI-compatible provider** — with multi-account support, smart routing, automatic fallback, multi-model reasoning, independent evaluation, web verification, and answer synthesis. Built free-first: **Zero Cost mode (on by default) blocks every paid provider** so the platform runs entirely on local models and genuinely free tiers.
 
 ## Features
+
+### Free-first & Ollama (local AI)
+- **Zero Cost mode** — enabled by default in Settings. When on, paid providers (OpenAI, Anthropic, DeepSeek, trial-credit platforms) are excluded from routing *and* manual selection is rejected with a clear explanation. No request can ever reach a paid API, and no fallback can silently switch to one. Trial-credit providers (e.g. Cerebras) are treated as paid because their credits expire and a payment method may be charged.
+- **Tier transparency** — every provider is labeled Free / Trial credits / Paid, with a note on its actual quota model and the date the tier was verified against official documentation.
+- **Ollama integration** — connect a local Ollama install (no API key, works offline): installed models with on-disk size and estimated RAM (~1.2 × model size), your hardware summary, per-model hardware-fit recommendations, model suggestions, and one-click model download with live progress (`ollama pull` streaming). Ollama models participate in Fast mode, Max Accuracy mode and fallback like any cloud provider — with $0 cost.
+- **Free search for verification** — Tavily or Brave Search free tiers power the Web search toggle and claim verification.
 
 ### Providers & accounts
 - **Multi-account per provider** — connect any number of independently configured accounts per provider (e.g. three OpenAI keys), each with its own name, priority, enable/disable state, base-URL override, and independent usage tracking.
@@ -29,7 +35,16 @@ One intelligent assistant across **OpenAI (ChatGPT), Anthropic (Claude), Google 
 - The accounts page shows catalog/registered/connected provider counts and the available-model total.
 
 ### Chat interface
-- Multiple conversations with history and **search**, markdown + syntax-highlighted code, streaming responses with live status ("Collecting an independent answer from…"), copy, regenerate, stop, model override, file attachment (text files inlined as context), dark/light mode, responsive layout.
+- Multiple conversations with history, **search** and **rename**, markdown + syntax-highlighted code, tables, streaming responses with live status, copy, regenerate, stop, model override, **agents** (reusable personas with their own system prompt, selectable per conversation), **file attachment** (text files inlined as context), **web search toggle**, **voice input** (browser Web Speech API in Chromium browsers; the button hides where unsupported), suggested prompts on the welcome screen, **Library** (star any answer with ☆ Save and find it later), dark/light mode, responsive layout.
+
+### Pages
+- **Chat** (`/`) — Le Chat-inspired workspace: sidebar with New Chat, Search, Models, Agents, Library, Providers, Usage & Limits, Settings; profile and theme at the bottom; large composer with mode switch, model selector, attach, web search and voice buttons.
+- **Models** (`/models`) — Ollama management (installed models, hardware fit, download with progress) plus the full provider/model catalog with tier badges and verification dates.
+- **Agents** (`/agents`) — create, edit and delete agents (name + system prompt).
+- **Library** (`/library`) — saved (starred) answers.
+- **Settings** (`/settings`) — Zero Cost mode toggle, web-search key configuration (encrypted at rest), Max Accuracy participant cap, theme.
+- **Providers** (`/providers`) — accounts, priorities, keys, connection tests, custom providers.
+- **Usage & Limits** (`/stats`) — requests, tokens, estimated costs, failures, rate-limit events, provider-reported quotas (never fabricated), Zero Cost status.
 
 ### Verification (fact-checking)
 - Configure a **Tavily** or **Brave Search** API key in Accounts → Web verification. Max Accuracy then retrieves live sources and cites them inline. Without a key, AI Hub **explicitly states that claims were not externally verified**. Sources are only the ones actually returned by the search API — invented citations are prohibited by the synthesis prompt, and unresolvable disagreements are presented as such.
@@ -42,9 +57,10 @@ npx prisma db push      # creates the SQLite database in prisma/db/
 npm run dev             # http://localhost:3000
 ```
 
-1. Open **Accounts**, add at least one account (built-in provider or a catalog/custom provider).
-2. Optionally configure a search key for fact verification.
-3. Chat. Switch to **Max Accuracy** for important questions.
+1. **Zero Cost mode is on by default** — the app works immediately with a local [Ollama](https://ollama.com) install and no API keys at all (`ollama serve`, then add the Ollama account on the Providers page).
+2. To add free-tier cloud providers, open **Providers**, create an account with a free API key (Groq, OpenRouter `:free` models, GitHub Models, Google AI Studio, Mistral).
+3. Optionally configure a free Tavily or Brave Search key in **Settings** for web verification.
+4. Chat. Switch to **Max Accuracy** for important questions; every connected free model participates.
 
 ### Configuration
 
@@ -69,10 +85,13 @@ src/lib/
 ## Known limitations
 
 - **OAuth**: not available for these providers' inference APIs (see note above); API keys only.
+- **Voice input** uses the browser's Web Speech API (Chromium browsers, requires the browser's own speech service; no server-side speech processing).
+- **Ollama model pulls** stream progress from your local Ollama server; download speed and disk usage depend entirely on your machine.
 - **Multimodal**: chat is text-only in this version; file attachments are text files inlined as context.
 - **Quotas**: most providers do not expose remaining quota via API; AI Hub tracks actual usage itself and surfaces provider-reported numbers only when headers are present.
-- **Free-tier figures** in the catalog are indicative and verified at writing time; they change frequently and are never treated as guaranteed.
+- **Free-tier figures** in the catalog are indicative and verified at writing time (per-entry `verifiedAt` dates); they change frequently and are never treated as guaranteed.
 - **Parallel execution**: ensemble answers are collected concurrently per model but the pipeline awaits each before judging; heavy parallelism is bounded by the ensemble cap.
+- **No cost guarantee**: Zero Cost mode blocks known paid providers, but ultimate responsibility for provider terms and billing stays with the account owner — verify tier status on each provider's official docs.
 
 ## Scope
 

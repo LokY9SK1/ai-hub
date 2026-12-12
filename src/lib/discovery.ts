@@ -11,7 +11,7 @@ export async function discoverAllModels(): Promise<{
 }> {
   await ensureSeeded()
   const accounts = await db.account.findMany({
-    where: { enabled: true, encryptedKey: { not: null } },
+    where: { enabled: true },
     include: { provider: true },
   })
   let modelsImported = 0
@@ -22,10 +22,11 @@ export async function discoverAllModels(): Promise<{
     const def = getProviderDef(account.provider.slug)
     const adapter: ProviderAdapter | null = def?.adapter ?? (account.provider.custom ? openAICompatibleAdapter : null)
     if (!adapter?.listModels) continue
+    if (!account.encryptedKey && !account.provider.noKeyRequired) continue
     accountsChecked++
     try {
       const models = await adapter.listModels({
-        apiKey: decryptSecret(account.encryptedKey!),
+        apiKey: account.encryptedKey ? decryptSecret(account.encryptedKey) : 'local',
         baseUrl: account.baseUrl ?? def?.baseUrl ?? account.provider.baseUrl,
         signal: AbortSignal.timeout(15_000),
       })

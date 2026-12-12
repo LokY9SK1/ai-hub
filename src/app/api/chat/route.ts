@@ -5,6 +5,8 @@ import type { Mode } from '@/lib/orchestrator'
 import { ProviderError } from '@/lib/providers/types'
 import type { ChatMessage } from '@/lib/providers/types'
 import { ensureSeeded } from '@/lib/providers/registry'
+import { isSearchConfigured, searchWeb } from '@/lib/research'
+import { isZeroCostMode } from '@/lib/settings'
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -17,11 +19,26 @@ export async function POST(req: NextRequest) {
   const regenerate = body?.regenerate === true
   const manualProvider = typeof body?.providerSlug === 'string' ? body.providerSlug : undefined
   const manualModel = typeof body?.modelId === 'string' ? body.modelId : undefined
+  const agentId = typeof body?.agentId === 'string' ? body.agentId : null
+  const webSearch = body?.webSearch === true
 
   if (!message) {
     return new Response(JSON.stringify({ error: 'message required' }), { status: 400 })
   }
   await ensureSeeded()
+
+  const zeroCost = await isZeroCostMode()
+  if (zeroCost && manualProvider) {
+    const provider = await db.provider.findUnique({ where: { slug: manualProvider } })
+    if (provider?.paid) {
+      return new Response(JSON.stringify({ error: 'Zero Cost mode is enabled: this provider is paid and cannot be used. Disable Zero Cost mode in Settings to allow it.' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+  }
+
+  const agent = agentId ? await db.agent.findUnique({ where: { id: agentId } }) : null
 
   let chat = chatId ? await db.chat.findUnique({ where: { id: chatId } }) : null
   if (!chat) {
@@ -43,6 +60,9 @@ export async function POST(req: NextRequest) {
     role: m.role as ChatMessage['role'],
     content: m.content,
   }))
+  if (agent) {
+    messages.unshift({ role: 'system', content: agent.systemPrompt })
+  }
 
   const encoder = new TextEncoder()
   const started = Date.now()
@@ -55,6 +75,31 @@ export async function POST(req: NextRequest) {
       }
 
       try {
+        if (webSearch) {
+          if (await isSearchConfigured()) {
+            send('status', { text: 'Searching the web for supporting sources…' })
+            try {
+              const outcome = await searchWeb(message, req.signal)
+              if (outcome.results.length > 0) {
+                const context = outcome.results
+                  .map((r, i) => `[${i + 1}] ${r.title}\n${r.url}\n${r.snippet}`)
+                  .join('\n\n')
+                messages.push({
+                  role: 'system',
+                  content: `Web search results for the user's question (cite sources you use by their [n] number; if a claim is not supported by these results, say so explicitly):\n\n${context}`,
+                })
+                send('status', { text: `Found ${outcome.results.length} web sources.` })
+              } else {
+                send('status', { text: 'Web search returned no results; continuing without sources.' })
+              }
+            } catch {
+              send('status', { text: 'Web search failed; continuing without sources.' })
+            }
+          } else {
+            send('status', { text: 'Web search is not configured. Add a free Tavily or Brave Search API key in Settings to enable it.' })
+          }
+        }
+
         const events = orchestrate(messages, {
           mode,
           signal: req.signal,

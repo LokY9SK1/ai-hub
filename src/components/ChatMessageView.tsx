@@ -59,6 +59,7 @@ export interface MessageData {
   tokensOut?: number;
   cost?: number;
   latencyMs?: number;
+  starred?: boolean;
 }
 
 function AnalysisPanel({ analysis }: { analysis: AnswerAnalysis }) {
@@ -197,7 +198,24 @@ export default function ChatMessageView({
   const [showReason, setShowReason] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [starred, setStarred] = useState(Boolean(message.starred));
   const isUser = message.role === "user";
+  const isSaved = !message.id.startsWith("local-");
+
+  async function toggleStar() {
+    const next = !starred;
+    setStarred(next);
+    try {
+      const res = await fetch(`/api/messages/${message.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ starred: next }),
+      });
+      if (!res.ok) setStarred(!next);
+    } catch {
+      setStarred(!next);
+    }
+  }
 
   const parsedAnalysis: AnswerAnalysis | null = useMemo(() => {
     if (!message.analysis) return null;
@@ -294,6 +312,17 @@ export default function ChatMessageView({
             >
               {copied ? "Copied ✓" : "Copy"}
             </button>
+            {isSaved && (
+              <button
+                onClick={toggleStar}
+                className={`rounded px-1.5 py-0.5 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-300 ${
+                  starred ? "text-amber-500" : ""
+                }`}
+                title={starred ? "Remove from Library" : "Save to Library"}
+              >
+                {starred ? "★ Saved" : "☆ Save"}
+              </button>
+            )}
             {onRegenerate && (
               <button
                 onClick={onRegenerate}
