@@ -1,0 +1,109 @@
+// AI Hub — Prisma schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./db/aihub.db"
+}
+
+model Provider {
+  id        String    @id @default(cuid())
+  slug      String    @unique
+  name      String
+  custom    Boolean   @default(false)
+  baseUrl   String?
+  notes     String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  models    Model[]
+  accounts  Account[]
+}
+
+model Account {
+  id           String   @id @default(cuid())
+  providerId   String
+  provider     Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  name         String   @default("Account")
+  enabled      Boolean  @default(true)
+  priority     Int      @default(50)
+  encryptedKey String?
+  keyHint      String?
+  baseUrl      String?
+  tokensIn     Int      @default(0)
+  tokensOut    Int      @default(0)
+  cost         Float    @default(0)
+  requests     Int      @default(0)
+  failures     Int      @default(0)
+  rateLimits   Int      @default(0)
+  lastError    String?
+  circuitOpen  Boolean  @default(false)
+  cooldownUntil DateTime?
+  lastRateInfo String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  usageEvents  UsageEvent[]
+}
+
+model Model {
+  id           String   @id @default(cuid())
+  providerId   String
+  provider     Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  modelId      String
+  label        String
+  enabled      Boolean  @default(true)
+  costPer1kIn  Float    @default(0)
+  costPer1kOut Float    @default(0)
+  strengths    String   @default("general")
+
+  @@unique([providerId, modelId])
+}
+
+model Chat {
+  id        String    @id @default(cuid())
+  title     String    @default("New chat")
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  messages  Message[]
+}
+
+model Message {
+  id           String   @id @default(cuid())
+  chatId       String
+  chat         Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  role         String
+  content      String
+  mode         String?
+  provider     String?
+  model        String?
+  routedReason String?
+  analysis     String?
+  tokensIn     Int      @default(0)
+  tokensOut    Int      @default(0)
+  cost         Float    @default(0)
+  latencyMs    Int      @default(0)
+  createdAt    DateTime @default(now())
+}
+
+model UsageEvent {
+  id        String   @id @default(cuid())
+  accountId String?
+  providerId String
+  modelId   String
+  tokensIn  Int      @default(0)
+  tokensOut Int      @default(0)
+  cost      Float    @default(0)
+  success   Boolean  @default(true)
+  status    Int?
+  error     String?
+  createdAt DateTime @default(now())
+  account   Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+}
+
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

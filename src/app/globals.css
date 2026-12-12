@@ -3,25 +3,69 @@
 @tailwind utilities;
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+.dark {
+  color-scheme: dark;
 }
 
 body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
+  @apply bg-gray-50 text-gray-900 dark:bg-[#0f1117] dark:text-gray-100;
 }
 
-@layer utilities {
-  .text-balance {
-    text-wrap: balance;
-  }
+.markdown-body {
+  @apply text-[15px] leading-7;
+}
+
+.markdown-body pre {
+  @apply my-3 overflow-x-auto rounded-lg bg-gray-950 p-4 text-[13px] leading-6 text-gray-100;
+}
+
+.markdown-body code:not(pre code) {
+  @apply rounded bg-gray-200 px-1.5 py-0.5 text-[13px] dark:bg-gray-800;
+}
+
+.markdown-body p {
+  @apply my-2;
+}
+
+.markdown-body ul {
+  @apply my-2 list-disc pl-6;
+}
+
+.markdown-body ol {
+  @apply my-2 list-decimal pl-6;
+}
+
+.markdown-body h1, .markdown-body h2, .markdown-body h3 {
+  @apply mb-2 mt-4 font-semibold;
+}
+
+.markdown-body h1 { @apply text-xl; }
+.markdown-body h2 { @apply text-lg; }
+.markdown-body h3 { @apply text-base; }
+
+.markdown-body a {
+  @apply text-indigo-600 underline dark:text-indigo-400;
+}
+
+.markdown-body blockquote {
+  @apply my-2 border-l-4 border-gray-300 pl-4 text-gray-600 dark:border-gray-700 dark:text-gray-400;
+}
+
+.markdown-body table {
+  @apply my-3 w-full border-collapse text-sm;
+}
+
+.markdown-body th, .markdown-body td {
+  @apply border border-gray-300 px-3 py-1.5 text-left dark:border-gray-700;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-gray-300 dark:bg-gray-700;
 }
