@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { encryptSecret, keyHint, decryptSecret } from '@/lib/crypto'
-import { getProviderDef } from '@/lib/providers/registry'
-import { openAICompatibleAdapter } from '@/lib/providers/openai'
-import { ProviderError } from '@/lib/providers/types'
+import { encryptSecret, keyHint } from '@/lib/crypto'
+import { listModelsForAccount } from '@/lib/discovery'
 
 export const runtime = 'nodejs'
 
@@ -81,34 +79,13 @@ export async function DELETE(_req: NextRequest, { params }: { params: { id: stri
 }
 
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
-  const account = await db.account.findUnique({ where: { id: params.id }, include: { provider: true } })
-  if (!account?.encryptedKey) return NextResponse.json({ error: 'Account not connected' }, { status: 404 })
-
-  const def = getProviderDef(account.provider.slug)
-  const adapter = def?.adapter ?? (account.provider.custom ? openAICompatibleAdapter : null)
-  if (!adapter?.listModels) {
-    return NextResponse.json({ error: 'This provider does not support model discovery' }, { status: 400 })
+  const test = await listModelsForAccount(params.id)
+  if (!test.ok) {
+    return NextResponse.json({ ok: false, status: test.status, error: test.error }, { status: test.status === 404 ? 404 : 200 })
   }
-  try {
-    const models = await adapter.listModels({
-      apiKey: decryptSecret(account.encryptedKey),
-      baseUrl: account.baseUrl ?? def?.baseUrl ?? account.provider.baseUrl,
-      signal: AbortSignal.timeout(15_000),
-    })
-    await db.account.update({
-      where: { id: account.id },
-      data: { circuitOpen: false, cooldownUntil: null, lastError: null },
-    })
-    return NextResponse.json({ ok: true, models })
-  } catch (err) {
-    const status = err instanceof ProviderError ? err.status ?? 502 : 502
-    return NextResponse.json(
-      {
-        ok: false,
-        status,
-        error: err instanceof Error ? err.message.slice(0, 300) : 'Connection test failed',
-      },
-      { status: 200 }
-    )
-  }
+  await db.account.update({
+    where: { id: params.id },
+    data: { circuitOpen: false, cooldownUntil: null, lastError: null },
+  })
+  return NextResponse.json({ ok: true, models: test.models, accountName: test.accountName, providerName: test.providerName })
 }

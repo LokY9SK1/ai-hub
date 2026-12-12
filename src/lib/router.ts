@@ -144,7 +144,7 @@ export async function selectCandidates(opts: {
         : {
             accounts: {
               some: {
-                OR: [{ encryptedKey: { not: null } }, { provider: { noKeyRequired: true } }],
+                OR: [{ encryptedKey: { not: null } }, { provider: { noKeyRequired: true } }, { provider: { custom: true } }],
                 enabled: true,
               },
             },
@@ -159,7 +159,7 @@ export async function selectCandidates(opts: {
     if (!def && !p.custom) continue
     const defaultPriority = p.custom ? 50 : def!.defaultPriority
     for (const account of p.accounts) {
-      const hasKey = Boolean(account.encryptedKey) || p.noKeyRequired
+      const hasKey = Boolean(account.encryptedKey) || p.noKeyRequired || p.custom
       let accountAvailable = true
       let accountReason: string | undefined
       if (excluded.has(account.id)) {
@@ -168,9 +168,9 @@ export async function selectCandidates(opts: {
       } else if (!hasKey) {
         accountAvailable = false
         accountReason = 'no API key connected'
-      } else if (scope === 'mine' && !account.encryptedKey) {
+      } else if (scope === 'mine' && !account.encryptedKey && !p.custom) {
         accountAvailable = false
-        accountReason = '"My connected providers" mode: only accounts with your own API keys are used'
+        accountReason = '"My connected providers" mode: local keyless providers are excluded — switch to "Automatic" to use them'
       } else if (!account.enabled) {
         accountAvailable = false
         accountReason = 'account disabled'
@@ -321,7 +321,7 @@ export async function explainNoCandidates(scope?: string): Promise<string> {
       : ''
 
   const connectedAccounts = providers.flatMap((p) =>
-    p.accounts.filter((a) => a.enabled && (a.encryptedKey || p.noKeyRequired))
+    p.accounts.filter((a) => a.enabled && (a.encryptedKey || p.noKeyRequired || p.custom))
   )
 
   if (connectedAccounts.length === 0) {
@@ -354,12 +354,12 @@ export async function explainNoCandidates(scope?: string): Promise<string> {
       `${cooling.length} account(s) are temporarily cooling down after repeated failures (e.g. ${cooling[0].name}${cooling[0].cooldownUntil ? `, until ${cooling[0].cooldownUntil.toISOString()}` : ''}). Use "Reset circuit" on the Providers page.`
     )
   }
-  const disabled = providers.flatMap((p) => p.accounts.filter((a) => !a.enabled && (a.encryptedKey || p.noKeyRequired)))
+  const disabled = providers.flatMap((p) => p.accounts.filter((a) => !a.enabled && (a.encryptedKey || p.noKeyRequired || p.custom)))
   if (disabled.length > 0) {
     problems.push(`${disabled.length} connected account(s) are disabled — enable them on the Providers page.`)
   }
   if (effectiveScope === 'anonymous') {
-    const keyed = providers.filter((p) => p.accounts.some((a) => a.enabled && a.encryptedKey) && !p.noKeyRequired)
+    const keyed = providers.filter((p) => p.accounts.some((a) => a.enabled && a.encryptedKey) && !p.noKeyRequired && !p.custom)
     if (keyed.length > 0 && (!ollama || ollama.models.length === 0)) {
       problems.push(
         'Anonymous mode only uses keyless providers. Your connected keyed accounts are ignored in this mode; switch to "My connected providers" or "Automatic" in Settings, or start Ollama for keyless local models.'
@@ -369,7 +369,7 @@ export async function explainNoCandidates(scope?: string): Promise<string> {
   if (effectiveScope === 'mine') {
     const keylessOnly = providers.filter((p) => p.noKeyRequired && p.accounts.some((a) => a.enabled && !a.encryptedKey))
     if (keylessOnly.length > 0 && !providers.some((p) => p.accounts.some((a) => a.enabled && a.encryptedKey))) {
-      problems.push('"My connected providers" mode only uses accounts with your own API keys; local Ollama is excluded in this mode. Switch to "Automatic" in Settings to include it.')
+      problems.push('"My connected providers" mode excludes local keyless providers such as Ollama (your own custom providers do work). Switch to "Automatic" in Settings to include everything.')
     }
   }
   if (problems.length === 0) {
@@ -480,7 +480,7 @@ async function attemptCandidate(
   const def = PROVIDER_DEFS.find((d) => d.slug === c.providerSlug)
   const account = await db.account.findUnique({ where: { id: c.accountId }, include: { provider: true } })
   if (!account) throw new ProviderError('Account not found', 404)
-  if (!account.encryptedKey && !account.provider.noKeyRequired) {
+  if (!account.encryptedKey && !account.provider.noKeyRequired && !account.provider.custom) {
     throw new ProviderError('Account has no API key', 401)
   }
   const apiKey = account.encryptedKey ? decryptSecret(account.encryptedKey) : 'local'

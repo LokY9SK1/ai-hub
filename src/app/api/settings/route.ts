@@ -12,7 +12,9 @@ export async function GET() {
   const zeroCost = await isZeroCostMode()
   const scope = await getProviderScope()
   const providers = await db.provider.findMany({ include: { models: true, accounts: true } })
-  const connectedProviders = providers.filter((p) => p.accounts.some((a) => a.encryptedKey && a.enabled))
+  const connectedProviders = providers.filter((p) =>
+    p.accounts.some((a) => (a.encryptedKey || p.noKeyRequired || p.custom) && a.enabled),
+  )
   return NextResponse.json({
     search: cfg
       ? { provider: cfg.provider, connected: true }

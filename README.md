@@ -112,6 +112,14 @@ src/lib/
 - **Specific errors, not dead ends**: when no model is available the API explains exactly why — no accounts configured (with Ollama setup steps), accounts blocked by Zero Cost mode, connected accounts with no discovered models, accounts cooling down after failures, or scope filtering (e.g. "My connected providers" excludes keyless Ollama). When every attempt failed on an unreachable local Ollama server, the error includes install/start instructions.
 - **Authentication types** are labeled per provider in the UI: `Local` (Ollama — no credentials) vs `API key` (encrypted at rest; consumer subscriptions and OAuth sign-in do not grant access to these providers' inference APIs — this is a provider-side limitation, stated on each provider card).
 
+## Connecting accounts
+
+- **Save & test**: every account is connection-tested as it is saved; a failed test returns the provider's exact error and the account is **not** stored. Saved accounts are re-tested automatically and models are imported immediately.
+- **Connection test button** works for every account type — keyed, keyless custom servers, and local Ollama — and reports specifics (invalid key 401, unreachable local server, rate limit 429).
+- **Keyless OpenAI-compatible servers** (LM Studio, llama.cpp, vLLM, text-generation-webui…) are supported: add a custom provider with a base URL and save the account with an empty API key; models are discovered automatically when the server exposes `/models`. No `Authorization` header is sent for keyless accounts.
+- **OAuth**: intentionally not shown as an option — none of the integrated providers (OpenAI, Google AI Studio, Anthropic, DeepSeek) officially supports OAuth for third-party inference API access. The plumbing (`oauthSupported` per provider) exists so a provider can be added later without UI changes; OAuth will only ever be displayed for providers that officially support it.
+- Multiple accounts per provider, priorities, enable/disable, key rotation (edit), circuit reset and removal are unchanged.
+
 ## Known limitations
 
 - **OAuth**: not available for these providers' inference APIs (see note above); API keys only. Agent workspaces never touch browser cookies or session tokens.

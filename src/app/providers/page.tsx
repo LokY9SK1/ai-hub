@@ -43,6 +43,8 @@ interface ProviderData {
   defaultBaseUrl: string | null;
   catalog: string | null;
   authType?: string;
+  authMethods?: string[];
+  oauthSupported?: boolean;
   authNote?: string;
   models: ProviderModel[];
   accounts: AccountData[];
@@ -71,6 +73,30 @@ export default function AccountsPage() {
   const [form, setForm] = useState<{ name: string; apiKey: string; baseUrl: string }>({ name: "", apiKey: "", baseUrl: "" });
   const [customForm, setCustomForm] = useState({ name: "", baseUrl: "", notes: "" });
   const [testResult, setTestResult] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+
+  function fail(msg: string) {
+    setFormError(msg);
+    setTimeout(() => setFormError((prev) => (prev === msg ? null : prev)), 6000);
+  }
+
+  async function runTest(id: string): Promise<boolean> {
+    setTestResult((prev) => ({ ...prev, [id]: "Testing connection…" }));
+    const res = await fetch(`/api/accounts/${id}`);
+    let j: { ok?: boolean; error?: string; models?: string[] } = {};
+    try {
+      j = await res.json();
+    } catch {
+      setTestResult((prev) => ({ ...prev, [id]: `Failed: unexpected server response (HTTP ${res.status})` }));
+      return false;
+    }
+    if (res.ok && j.ok) {
+      setTestResult((prev) => ({ ...prev, [id]: `OK — ${j.models?.length ?? 0} model(s) visible` }));
+      return true;
+    }
+    setTestResult((prev) => ({ ...prev, [id]: `Failed: ${j.error ?? `HTTP ${res.status}`}` }));
+    return false;
+  }
 
   const load = useCallback(async () => {
     const [p, s] = await Promise.all([fetch("/api/providers"), fetch("/api/settings")]);
@@ -96,11 +122,16 @@ export default function AccountsPage() {
   async function patchAccount(id: string, data: Record<string, unknown>, msg?: string) {
     setSaving(id);
     try {
-      await fetch(`/api/accounts/${id}`, {
+      const res = await fetch(`/api/accounts/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({} as { error?: string }));
+        fail(j.error ?? `Update failed (HTTP ${res.status})`);
+        return;
+      }
       done(msg);
       await load();
     } finally {
@@ -108,11 +139,12 @@ export default function AccountsPage() {
     }
   }
 
-  async function addAccount(providerSlug: string, catalogSlug?: string) {
-    if (!form.apiKey.trim()) return;
+  async function addAccount(providerSlug: string, catalogSlug?: string, allowKeyless?: boolean) {
+    if (!form.apiKey.trim() && !allowKeyless) return;
     setSaving(providerSlug);
+    setFormError(null);
     try {
-      await fetch("/api/accounts", {
+      const res = await fetch("/api/accounts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -121,11 +153,18 @@ export default function AccountsPage() {
           name: form.name.trim() || "Account",
           apiKey: form.apiKey.trim(),
           baseUrl: form.baseUrl.trim() || undefined,
+          test: true,
         }),
       });
+      const j = await res.json().catch(() => ({} as { error?: string; id?: string }));
+      if (!res.ok) {
+        fail(j.error ?? `Saving failed (HTTP ${res.status})`);
+        return;
+      }
       setForm({ name: "", apiKey: "", baseUrl: "" });
       setShowAdd(null);
       await load();
+      if (j.id) await runTest(j.id);
     } finally {
       setSaving(null);
     }
@@ -134,8 +173,9 @@ export default function AccountsPage() {
   async function addCatalogAccount(entry: CatalogEntry) {
     if (!form.apiKey.trim()) return;
     setSaving(entry.slug);
+    setFormError(null);
     try {
-      await fetch("/api/accounts", {
+      const res = await fetch("/api/accounts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -143,11 +183,18 @@ export default function AccountsPage() {
           catalogSlug: entry.slug,
           name: form.name.trim() || entry.name,
           apiKey: form.apiKey.trim(),
+          test: true,
         }),
       });
+      const j = await res.json().catch(() => ({} as { error?: string; id?: string }));
+      if (!res.ok) {
+        fail(j.error ?? `Saving failed (HTTP ${res.status})`);
+        return;
+      }
       setForm({ name: "", apiKey: "", baseUrl: "" });
       setShowAdd(null);
       await load();
+      if (j.id) await runTest(j.id);
     } finally {
       setSaving(null);
     }
@@ -163,40 +210,41 @@ export default function AccountsPage() {
     await load();
   }
 
-  async function testAccount(id: string) {
-    setTestResult((prev) => ({ ...prev, [id]: "Testing…" }));
-    const res = await fetch(`/api/accounts/${id}`);
-    const j = await res.json();
-    setTestResult((prev) => ({
-      ...prev,
-      [id]: j.ok ? `OK — ${j.models.length} model(s) visible` : `Failed: ${j.error ?? "unknown"}`,
-    }));
-  }
-
   async function discoverModels(providerId: string, accountId: string) {
     setTestResult((prev) => ({ ...prev, [accountId]: "Discovering models…" }));
-    const res = await fetch(`/api/accounts/${accountId}`);
-    const j = await res.json();
-    if (!j.ok) {
-      setTestResult((prev) => ({ ...prev, [accountId]: `Failed: ${j.error ?? "unknown"}` }));
-      return;
-    }
-    await fetch(`/api/providers/${providerId}/discover`, {
+    const res = await fetch(`/api/providers/${providerId}/discover`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accountId, models: j.models }),
+      body: JSON.stringify({ accountId }),
     });
-    setTestResult((prev) => ({ ...prev, [accountId]: `Imported ${j.models.length} model(s)` }));
+    let j: { ok?: boolean; error?: string; imported?: number; total?: number } = {};
+    try {
+      j = await res.json();
+    } catch {
+      setTestResult((prev) => ({ ...prev, [accountId]: `Failed: unexpected server response (HTTP ${res.status})` }));
+      return;
+    }
+    if (!res.ok || !j.ok) {
+      setTestResult((prev) => ({ ...prev, [accountId]: `Failed: ${j.error ?? `HTTP ${res.status}`}` }));
+      return;
+    }
+    setTestResult((prev) => ({ ...prev, [accountId]: `Imported ${j.imported ?? 0} new model(s) (${j.total ?? 0} visible)` }));
     await load();
   }
 
   async function addCustomProvider() {
     if (!customForm.name.trim() || !customForm.baseUrl.trim()) return;
-    await fetch("/api/providers", {
+    setFormError(null);
+    const res = await fetch("/api/providers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(customForm),
     });
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({} as { error?: string }));
+      fail(j.error ?? `Creating the provider failed (HTTP ${res.status})`);
+      return;
+    }
     setCustomForm({ name: "", baseUrl: "", notes: "" });
     await load();
   }
@@ -272,6 +320,34 @@ export default function AccountsPage() {
                   </div>
                 </div>
                 {p.notes && <p className="mt-1 text-xs text-gray-400">{p.notes}</p>}
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {(p.authMethods ?? (p.authType === "local" ? ["local"] : ["api-key"])).map((m) => (
+                    <span
+                      key={m}
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        m === "local"
+                          ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                          : m === "keyless"
+                            ? "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300"
+                            : "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300"
+                      }`}
+                      title={
+                        m === "local"
+                          ? "Runs locally — no account, key, or registration needed."
+                          : m === "keyless"
+                            ? "API key optional — servers without authentication are supported."
+                            : "Official API-key authentication (encrypted at rest)."
+                      }
+                    >
+                      {m === "local" ? "🔒 Local" : m === "keyless" ? "Keyless OK" : "🔑 API key"}
+                    </span>
+                  ))}
+                  {p.oauthSupported && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+                      OAuth
+                    </span>
+                  )}
+                </div>
                 <p className="mt-1 text-[11px] text-gray-400 dark:text-gray-500">
                   {p.authType === "local"
                     ? "🔒 Local authentication — no account, key, or registration needed."
@@ -290,7 +366,7 @@ export default function AccountsPage() {
                       />
                       <input
                         type="password"
-                        placeholder="API key"
+                        placeholder={p.custom ? "API key (optional for keyless servers)" : "API key"}
                         value={form.apiKey}
                         onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
                         className="rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm outline-none focus:border-accent dark:border-gray-700"
@@ -303,17 +379,22 @@ export default function AccountsPage() {
                         className="rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm outline-none focus:border-accent dark:border-gray-700"
                       />
                     </div>
+                    {formError && (
+                      <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-400">
+                        {formError}
+                      </p>
+                    )}
                     <div className="mt-2 flex items-center gap-2">
                       <button
-                        onClick={() => addAccount(p.slug)}
-                        disabled={saving === p.slug || !form.apiKey.trim()}
+                        onClick={() => addAccount(p.slug, undefined, p.custom)}
+                        disabled={saving === p.slug || (!form.apiKey.trim() && !p.custom)}
                         className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
                       >
-                        {saving === p.slug ? "Saving…" : "Save account"}
+                        {saving === p.slug ? "Saving & testing…" : "Save & test account"}
                       </button>
                       {p.custom && (
                         <span className="text-[11px] text-gray-400">
-                          Custom providers use the OpenAI-compatible /chat/completions API.
+                          Custom providers use the OpenAI-compatible /chat/completions API. The key is optional — leave it empty for servers without authentication.
                         </span>
                       )}
                     </div>
@@ -350,7 +431,7 @@ export default function AccountsPage() {
                               className="w-40 rounded border border-transparent bg-transparent px-1 py-0.5 text-sm font-medium outline-none hover:border-gray-200 focus:border-accent dark:hover:border-gray-700"
                             />
                             <p className="px-1 text-xs text-gray-400">
-                              {a.connected ? `Key ${a.keyHint}` : "Not connected"}
+                              {a.keyHint ? `Key ${a.keyHint}` : a.connected ? "Keyless connection" : "Not connected"}
                               {a.baseUrl ? ` · ${a.baseUrl}` : ""}
                               {a.requests > 0 && ` · ${a.requests} req · ${a.failures} fail · ${a.rateLimits} rate-limits · $${a.cost.toFixed(4)}`}
                               {a.lastRateInfo?.remainingRequests !== undefined &&
@@ -361,14 +442,12 @@ export default function AccountsPage() {
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <button onClick={() => testAccount(a.id)} className="rounded-lg px-2.5 py-1.5 text-xs text-gray-500 transition-colors hover:bg-gray-100 dark:hover:bg-gray-800">
+                          <button onClick={() => runTest(a.id)} className="rounded-lg px-2.5 py-1.5 text-xs text-gray-500 transition-colors hover:bg-gray-100 dark:hover:bg-gray-800">
                             Test
                           </button>
-                          {a.connected && (
-                            <button onClick={() => discoverModels(p.id, a.id)} className="rounded-lg px-2.5 py-1.5 text-xs text-gray-500 transition-colors hover:bg-gray-100 dark:hover:bg-gray-800" title="Fetch the model list this account can see and import it">
-                              Discover models
-                            </button>
-                          )}
+                          <button onClick={() => discoverModels(p.id, a.id)} className="rounded-lg px-2.5 py-1.5 text-xs text-gray-500 transition-colors hover:bg-gray-100 dark:hover:bg-gray-800" title="Fetch the model list this account can see and import it">
+                            Discover models
+                          </button>
                           {a.circuitOpen && (
                             <button onClick={() => patchAccount(a.id, { resetCircuit: true })} className="rounded-lg px-2.5 py-1.5 text-xs text-amber-600 transition-colors hover:bg-amber-50 dark:hover:bg-amber-900/20">
                               Reset circuit

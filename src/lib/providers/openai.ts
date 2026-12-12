@@ -35,6 +35,13 @@ export async function assertOk(res: Response, provider: string) {
   throw new ProviderError(`${provider} error ${res.status}: ${detail}`, res.status)
 }
 
+/** Keyless custom/local servers (LM Studio, llama.cpp, vLLM) reject or ignore auth headers. */
+export function authHeaders(apiKey: string): Record<string, string> {
+  const key = apiKey.trim()
+  if (!key || key === 'local') return {}
+  return { Authorization: `Bearer ${key}` }
+}
+
 export const openAICompatibleAdapter: ProviderAdapter = {
   listModels: (opts) => listOpenAICompatibleModels(opts),
   async *stream(opts: StreamOptions): AsyncGenerator<StreamChunk> {
@@ -43,7 +50,7 @@ export const openAICompatibleAdapter: ProviderAdapter = {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${opts.apiKey}`,
+        ...authHeaders(opts.apiKey),
       },
       body: JSON.stringify({
         model: opts.model,
@@ -107,7 +114,7 @@ export const deepseekAdapter = openAICompatibleAdapter
 export async function listOpenAICompatibleModels(opts: import('./types').ModelListOptions): Promise<string[]> {
   const base = (opts.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '')
   const res = await fetch(`${base}/models`, {
-    headers: { Authorization: `Bearer ${opts.apiKey}` },
+    headers: authHeaders(opts.apiKey),
     signal: opts.signal,
   })
   await assertOk(res, 'OpenAI-compatible provider')

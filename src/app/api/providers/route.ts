@@ -28,6 +28,7 @@ export async function GET() {
   return NextResponse.json(
     providers.map((p) => {
       const authType = p.noKeyRequired ? 'local' : 'api-key'
+      const authMethods = p.noKeyRequired ? ['local'] : p.custom ? ['api-key', 'keyless'] : ['api-key']
       const authNote =
         p.slug === 'ollama'
           ? 'Runs locally against your own Ollama server. No account, key, or registration needed.'
@@ -43,6 +44,8 @@ export async function GET() {
         verifiedAt: p.verifiedAt,
         noKeyRequired: p.noKeyRequired,
         authType,
+        authMethods,
+        oauthSupported: false,
         authNote,
         notes: p.notes,
       defaultBaseUrl: p.baseUrl,
@@ -64,7 +67,7 @@ export async function GET() {
         name: a.name,
         enabled: a.enabled,
         priority: a.priority,
-        connected: Boolean(a.encryptedKey),
+        connected: Boolean(a.encryptedKey) || p.noKeyRequired || p.custom,
         keyHint: a.keyHint,
         baseUrl: a.baseUrl,
         tokensIn: a.tokensIn,
