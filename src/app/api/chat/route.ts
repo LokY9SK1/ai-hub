@@ -1,17 +1,20 @@
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
-import { routeStream } from '@/lib/router'
+import { orchestrate } from '@/lib/orchestrator'
+import type { Mode } from '@/lib/orchestrator'
 import { ProviderError } from '@/lib/providers/types'
 import type { ChatMessage } from '@/lib/providers/types'
 import { ensureSeeded } from '@/lib/providers/registry'
 
 export const runtime = 'nodejs'
-export const maxDuration = 120
+export const maxDuration = 300
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null)
   const message = typeof body?.message === 'string' ? body.message.trim() : ''
   const chatId = typeof body?.chatId === 'string' ? body.chatId : null
+  const mode: Mode = body?.mode === 'max' ? 'max' : 'fast'
+  const regenerate = body?.regenerate === true
   const manualProvider = typeof body?.providerSlug === 'string' ? body.providerSlug : undefined
   const manualModel = typeof body?.modelId === 'string' ? body.modelId : undefined
 
@@ -25,9 +28,11 @@ export async function POST(req: NextRequest) {
     chat = await db.chat.create({ data: { title: message.slice(0, 60) } })
   }
 
-  await db.message.create({
-    data: { chatId: chat.id, role: 'user', content: message },
-  })
+  if (!regenerate) {
+    await db.message.create({
+      data: { chatId: chat.id, role: 'user', content: message },
+    })
+  }
 
   const history = await db.message.findMany({
     where: { chatId: chat.id },
@@ -50,50 +55,49 @@ export async function POST(req: NextRequest) {
       }
 
       try {
-        const result = await routeStream(
-          messages,
-          req.signal,
-          manualProvider ? { providerSlug: manualProvider, modelId: manualModel } : undefined
-        )
-        send('meta', {
-          chatId: currentChatId,
-          provider: result.meta.providerSlug,
-          providerName: result.meta.providerName,
-          model: result.meta.modelId,
-          modelLabel: result.meta.modelLabel,
-          reason: result.meta.reason,
-          fallbacks: result.meta.fallbacks,
+        const events = orchestrate(messages, {
+          mode,
+          signal: req.signal,
+          filter: manualProvider ? { providerSlug: manualProvider, modelId: manualModel } : undefined,
         })
 
         let full = ''
         let tokensIn = 0
         let tokensOut = 0
-        for await (const chunk of result.stream) {
-          if (chunk.type === 'delta') {
-            full += chunk.text
-            send('delta', { text: chunk.text })
-          } else if (chunk.type === 'usage') {
-            tokensIn = chunk.tokensIn
-            tokensOut = chunk.tokensOut
+        let cost = 0
+        let meta: Record<string, unknown> | null = null
+        let analysis: unknown = null
+
+        for await (const ev of events) {
+          if (ev.type === 'meta') {
+            meta = ev
+            send('meta', { chatId: currentChatId, ...ev })
+          } else if (ev.type === 'status') {
+            send('status', { text: ev.text })
+          } else if (ev.type === 'delta') {
+            full += ev.text
+            send('delta', { text: ev.text })
+          } else if (ev.type === 'analysis') {
+            analysis = ev.analysis
+            send('analysis', { analysis: ev.analysis })
+          } else if (ev.type === 'done') {
+            tokensIn = ev.tokensIn
+            tokensOut = ev.tokensOut
+            cost = ev.cost
           }
         }
 
         const latencyMs = Date.now() - started
-        const model = await db.model.findFirst({
-          where: { modelId: result.meta.modelId, provider: { slug: result.meta.providerSlug } },
-        })
-        const cost = model
-          ? (tokensIn / 1000) * model.costPer1kIn + (tokensOut / 1000) * model.costPer1kOut
-          : 0
-
         const saved = await db.message.create({
           data: {
             chatId: currentChatId,
             role: 'assistant',
             content: full,
-            provider: result.meta.providerSlug,
-            model: result.meta.modelId,
-            routedReason: result.meta.reason,
+            mode,
+            provider: (meta?.providerSlug as string | undefined) ?? null,
+            model: (meta?.modelId as string | undefined) ?? null,
+            routedReason: (meta?.reason as string | undefined) ?? null,
+            analysis: analysis ? JSON.stringify(analysis) : null,
             tokensIn,
             tokensOut,
             cost,
@@ -102,13 +106,7 @@ export async function POST(req: NextRequest) {
         })
         await db.chat.update({ where: { id: currentChatId }, data: { updatedAt: new Date() } })
 
-        send('done', {
-          messageId: saved.id,
-          tokensIn,
-          tokensOut,
-          cost,
-          latencyMs,
-        })
+        send('done', { messageId: saved.id, tokensIn, tokensOut, cost, latencyMs })
       } catch (err) {
         const status = err instanceof ProviderError ? 502 : 500
         send('error', {

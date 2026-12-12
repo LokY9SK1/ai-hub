@@ -36,6 +36,7 @@ export async function assertOk(res: Response, provider: string) {
 }
 
 export const openAICompatibleAdapter: ProviderAdapter = {
+  listModels: (opts) => listOpenAICompatibleModels(opts),
   async *stream(opts: StreamOptions): AsyncGenerator<StreamChunk> {
     const base = (opts.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '')
     const res = await fetch(`${base}/chat/completions`, {
@@ -54,6 +55,14 @@ export const openAICompatibleAdapter: ProviderAdapter = {
     })
     await assertOk(res, 'OpenAI-compatible provider')
     if (!res.body) throw new ProviderError('Empty response body')
+
+    const rateInfo: import('./types').RateInfo = {}
+    const num = (v: string | null) => (v !== null && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : undefined)
+    rateInfo.remainingRequests = num(res.headers.get('x-ratelimit-remaining-requests'))
+    rateInfo.remainingTokens = num(res.headers.get('x-ratelimit-remaining-tokens'))
+    rateInfo.limitRequests = num(res.headers.get('x-ratelimit-limit-requests'))
+    rateInfo.limitTokens = num(res.headers.get('x-ratelimit-limit-tokens'))
+    const hasRateInfo = Object.values(rateInfo).some((v) => v !== undefined)
 
     let sawUsage = false
     for await (const line of sseLines(res.body)) {
@@ -77,14 +86,31 @@ export const openAICompatibleAdapter: ProviderAdapter = {
           type: 'usage',
           tokensIn: json.usage.prompt_tokens ?? estimateTokens(opts.messages.map((m) => m.content).join('')),
           tokensOut: json.usage.completion_tokens ?? 0,
+          ...(hasRateInfo ? { rateInfo } : {}),
         }
       }
     }
     if (!sawUsage) {
-      yield { type: 'usage', tokensIn: estimateTokens(opts.messages.map((m) => m.content).join('')), tokensOut: 0 }
+      yield {
+        type: 'usage',
+        tokensIn: estimateTokens(opts.messages.map((m) => m.content).join('')),
+        tokensOut: 0,
+        ...(hasRateInfo ? { rateInfo } : {}),
+      }
     }
   },
 }
 
 export const openaiAdapter = openAICompatibleAdapter
 export const deepseekAdapter = openAICompatibleAdapter
+
+export async function listOpenAICompatibleModels(opts: import('./types').ModelListOptions): Promise<string[]> {
+  const base = (opts.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '')
+  const res = await fetch(`${base}/models`, {
+    headers: { Authorization: `Bearer ${opts.apiKey}` },
+    signal: opts.signal,
+  })
+  await assertOk(res, 'OpenAI-compatible provider')
+  const json = (await res.json()) as { data?: Array<{ id?: string }> }
+  return (json.data ?? []).map((m) => m.id).filter((id): id is string => typeof id === 'string')
+}

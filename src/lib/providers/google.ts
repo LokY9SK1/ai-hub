@@ -3,6 +3,7 @@ import type { ProviderAdapter, StreamChunk, StreamOptions } from './types'
 import { sseLines, assertOk } from './openai'
 
 export const googleAdapter: ProviderAdapter = {
+  listModels: (opts) => listGoogleModels(opts),
   async *stream(opts: StreamOptions): AsyncGenerator<StreamChunk> {
     const base = (opts.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/$/, '')
     const system = opts.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n')
@@ -59,4 +60,16 @@ export const googleAdapter: ProviderAdapter = {
         }
     )
   },
+}
+
+export async function listGoogleModels(opts: import('./types').ModelListOptions): Promise<string[]> {
+  const base = (opts.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/$/, '')
+  const res = await fetch(`${base}/v1beta/models?key=${encodeURIComponent(opts.apiKey)}`, {
+    signal: opts.signal,
+  })
+  await assertOk(res, 'Google Gemini')
+  const json = (await res.json()) as { models?: Array<{ name?: string }> }
+  return (json.models ?? [])
+    .map((m) => (m.name ?? '').replace(/^models\//, ''))
+    .filter((id) => id.length > 0)
 }

@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Sidebar, { ChatListItem } from "@/components/Sidebar";
-import ChatMessageView, { MessageData } from "@/components/ChatMessageView";
-import Composer, { ModelOption } from "@/components/Composer";
+import ChatMessageView, { MessageData, AnswerAnalysis } from "@/components/ChatMessageView";
+import Composer, { ModelOption, Mode } from "@/components/Composer";
 
 interface ProviderApiData {
   slug: string;
   name: string;
-  connected: boolean;
+  accounts: Array<{ id: string; connected: boolean; enabled: boolean }>;
   models: Array<{ modelId: string; label: string; enabled: boolean }>;
 }
 
@@ -18,17 +18,19 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<MessageData[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [models, setModels] = useState<ModelOption[]>([]);
   const [connectedCount, setConnectedCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useState("auto");
+  const [mode, setMode] = useState<Mode>("fast");
+  const [selectedModel, setSelectedModel] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
-  const loadChats = useCallback(async () => {
+  const loadChats = useCallback(async (q = "") => {
     try {
-      const res = await fetch("/api/chats");
+      const res = await fetch(`/api/chats${q ? `?q=${encodeURIComponent(q)}` : ""}`);
       if (res.ok) setChats(await res.json());
     } catch {}
   }, []);
@@ -37,20 +39,29 @@ export default function ChatPage() {
     try {
       const res = await fetch("/api/providers");
       if (!res.ok) return;
-      const providers = await res.json();
-      const connected = (providers as ProviderApiData[]).filter((p) => p.connected);
-      setConnectedCount(connected.length);
+      const providers: ProviderApiData[] = await res.json();
+      const accountIds = new Set<string>();
       const opts: ModelOption[] = [];
-      for (const p of connected) {
-        for (const m of p.models.filter((m) => m.enabled)) {
-          opts.push({
-            key: `${p.slug}:${m.modelId}`,
-            providerName: p.name.replace(/\s*\(.*\)$/, ""),
-            label: m.label,
-            modelId: m.modelId,
-          });
+      const seen = new Set<string>();
+      for (const p of providers) {
+        for (const a of p.accounts.filter((a) => a.connected && a.enabled)) {
+          accountIds.add(a.id);
+          for (const m of p.models.filter((m) => m.enabled)) {
+            const key = `${p.slug}:${m.modelId}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              opts.push({
+                key,
+                providerSlug: p.slug,
+                providerName: p.name.replace(/\s*\(.*\)$/, ""),
+                label: m.label,
+                modelId: m.modelId,
+              });
+            }
+          }
         }
       }
+      setConnectedCount(accountIds.size);
       setModels(opts);
     } catch {}
   }, []);
@@ -62,7 +73,7 @@ export default function ChatPage() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [messages, status]);
 
   async function selectChat(id: string) {
     setSidebarOpen(false);
@@ -93,20 +104,26 @@ export default function ChatPage() {
     abortRef.current?.abort();
     abortRef.current = null;
     setStreaming(false);
+    setStatus(null);
   }
 
-  async function send() {
-    const text = input.trim();
+  function attachFile(name: string, content: string) {
+    setInput((prev) => `${prev}${prev ? "\n\n" : ""}[Attached file: ${name}]\n\`\`\`\n${content}\n\`\`\`\n`);
+  }
+
+  async function send(overrideText?: string, opts?: { regenerate?: boolean }) {
+    const text = (overrideText ?? input).trim();
     if (!text || streaming) return;
-    setInput("");
+    if (!overrideText) setInput("");
     setError(null);
     setStreaming(true);
+    setStatus("Selecting the best available account…");
 
     const userMsg: MessageData = { id: `local-u-${Date.now()}`, role: "user", content: text };
     const assistantId = `local-a-${Date.now()}`;
     setMessages((prev) => [
       ...prev,
-      userMsg,
+      ...(opts?.regenerate ? [] : [userMsg]),
       { id: assistantId, role: "assistant", content: "" },
     ]);
 
@@ -114,9 +131,10 @@ export default function ChatPage() {
     abortRef.current = controller;
 
     try {
-      const body: Record<string, unknown> = { chatId: activeChatId, message: text };
-      if (mode !== "auto") {
-        const [providerSlug, modelId] = mode.split(":");
+      const body: Record<string, unknown> = { chatId: activeChatId, message: text, mode };
+      if (opts?.regenerate) body.regenerate = true;
+      if (selectedModel) {
+        const [providerSlug, modelId] = selectedModel.split(":");
         body.providerSlug = providerSlug;
         body.modelId = modelId;
       }
@@ -148,19 +166,7 @@ export default function ChatPage() {
           const dataLine = raw.split("\n").find((l) => l.startsWith("data:"));
           if (!eventLine || !dataLine) continue;
           const event = eventLine.slice(6).trim();
-          let data: {
-            chatId?: string;
-            provider?: string;
-            model?: string;
-            reason?: string;
-            text?: string;
-            messageId?: string;
-            tokensIn?: number;
-            tokensOut?: number;
-            cost?: number;
-            latencyMs?: number;
-            message?: string;
-          };
+          let data: Record<string, unknown>;
           try {
             data = JSON.parse(dataLine.slice(5));
           } catch {
@@ -168,47 +174,61 @@ export default function ChatPage() {
           }
 
           if (event === "meta") {
-            if (!activeChatId && data.chatId) setActiveChatId(data.chatId);
+            if (!activeChatId && data.chatId) setActiveChatId(data.chatId as string);
+            setStatus(null);
             apply((m) => ({
               ...m,
-              provider: data.provider,
-              model: data.model,
-              routedReason: data.reason,
+              mode: (data.mode as string) ?? mode,
+              provider: data.providerName as string,
+              model: data.modelLabel as string,
+              routedReason: data.reason as string,
             }));
+          } else if (event === "status") {
+            setStatus(data.text as string);
           } else if (event === "delta") {
-            apply((m) => ({ ...m, content: m.content + data.text }));
+            apply((m) => ({ ...m, content: m.content + (data.text as string) }));
+          } else if (event === "analysis") {
+            const analysis = data.analysis as AnswerAnalysis;
+            apply((m) => ({ ...m, analysis: JSON.stringify(analysis) }));
           } else if (event === "done") {
             apply((m) => ({
               ...m,
-              id: data.messageId ?? m.id,
-              tokensIn: data.tokensIn,
-              tokensOut: data.tokensOut,
-              cost: data.cost,
-              latencyMs: data.latencyMs,
+              id: (data.messageId as string) ?? m.id,
+              tokensIn: data.tokensIn as number,
+              tokensOut: data.tokensOut as number,
+              cost: data.cost as number,
+              latencyMs: data.latencyMs as number,
             }));
           } else if (event === "error") {
-            setError(data.message ?? "Unknown error");
-            apply((m) =>
-              m.content
-                ? m
-                : {
-                    ...m,
-                    content: `⚠️ ${data.message}`,
-                  }
-            );
+            setError(data.message as string);
+            apply((m) => (m.content ? m : { ...m, content: `⚠️ ${data.message}` }));
           }
         }
       }
     } catch (err) {
       if (err instanceof Error && err.name !== "AbortError") {
-        setError(err?.message ?? "Request failed");
+        setError(err.message ?? "Request failed");
       }
     } finally {
       setStreaming(false);
+      setStatus(null);
       abortRef.current = null;
       loadChats();
       loadProviders();
     }
+  }
+
+  async function regenerate(message: MessageData) {
+    if (streaming) return;
+    const idx = messages.findIndex((m) => m.id === message.id);
+    if (idx === -1) return;
+    const lastUser = [...messages.slice(0, idx)].reverse().find((m) => m.role === "user");
+    if (!lastUser?.content) return;
+    if (message.id.startsWith("local-a-") === false && typeof message.id === "string") {
+      await fetch(`/api/messages/${message.id}`, { method: "DELETE" }).catch(() => {});
+    }
+    setMessages((prev) => prev.slice(0, idx));
+    send(lastUser.content, { regenerate: true });
   }
 
   const empty = messages.length === 0;
@@ -221,6 +241,7 @@ export default function ChatPage() {
         onNewChat={newChat}
         onSelectChat={selectChat}
         onDeleteChat={deleteChat}
+        onSearch={(q) => loadChats(q)}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
       />
@@ -248,8 +269,8 @@ export default function ChatPage() {
               }`}
             >
               {connectedCount > 0
-                ? `${connectedCount} provider${connectedCount === 1 ? "" : "s"} connected`
-                : "No providers connected"}
+                ? `${connectedCount} account${connectedCount === 1 ? "" : "s"} connected`
+                : "No accounts connected"}
             </span>
           )}
         </header>
@@ -263,21 +284,31 @@ export default function ChatPage() {
                 </div>
                 <h2 className="text-xl font-semibold">Welcome to AI Hub</h2>
                 <p className="mt-2 max-w-md text-sm text-gray-500 dark:text-gray-400">
-                  One assistant across OpenAI, Claude, Gemini, DeepSeek and more. Your request is
-                  routed to the best available model — with automatic fallback when a provider is
-                  rate-limited or down.
+                  One assistant across OpenAI, Claude, Gemini, DeepSeek and free-tier providers. Fast mode answers
+                  instantly; Max Accuracy runs multiple models, an independent judge, live web verification and a
+                  synthesized final answer.
                 </p>
                 {connectedCount === 0 && (
                   <a
                     href="/providers"
                     className="mt-5 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
                   >
-                    Connect your first provider →
+                    Connect your first account →
                   </a>
                 )}
               </div>
             ) : (
-              messages.map((m) => <ChatMessageView key={m.id} message={m} />)
+              messages.map((m, i) => (
+                <ChatMessageView
+                  key={m.id}
+                  message={m}
+                  onRegenerate={
+                    m.role === "assistant" && !streaming && i === messages.length - 1
+                      ? () => regenerate(m)
+                      : undefined
+                  }
+                />
+              ))
             )}
             <div ref={bottomRef} />
           </div>
@@ -292,13 +323,17 @@ export default function ChatPage() {
         <Composer
           value={input}
           onChange={setInput}
-          onSend={send}
+          onSend={() => send()}
           disabled={streaming || !input.trim()}
           streaming={streaming}
           onStop={stop}
           models={models}
           mode={mode}
           onModeChange={setMode}
+          selectedModel={selectedModel}
+          onModelSelect={setSelectedModel}
+          onFileContent={attachFile}
+          status={status}
         />
       </main>
     </div>

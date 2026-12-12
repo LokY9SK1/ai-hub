@@ -3,6 +3,7 @@ import type { ProviderAdapter, StreamChunk, StreamOptions } from './types'
 import { sseLines, assertOk } from './openai'
 
 export const anthropicAdapter: ProviderAdapter = {
+  listModels: (opts) => listAnthropicModels(opts),
   async *stream(opts: StreamOptions): AsyncGenerator<StreamChunk> {
     const base = (opts.baseUrl || 'https://api.anthropic.com').replace(/\/$/, '')
     const system = opts.messages
@@ -63,4 +64,15 @@ export const anthropicAdapter: ProviderAdapter = {
       tokensOut: tokensOut || 1,
     }
   },
+}
+
+export async function listAnthropicModels(opts: import('./types').ModelListOptions): Promise<string[]> {
+  const base = (opts.baseUrl || 'https://api.anthropic.com').replace(/\/$/, '')
+  const res = await fetch(`${base}/v1/models`, {
+    headers: { 'x-api-key': opts.apiKey, 'anthropic-version': '2023-06-01' },
+    signal: opts.signal,
+  })
+  await assertOk(res, 'Anthropic')
+  const json = (await res.json()) as { data?: Array<{ id?: string }> }
+  return (json.data ?? []).map((m) => m.id).filter((id): id is string => typeof id === 'string')
 }

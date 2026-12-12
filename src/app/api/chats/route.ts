@@ -3,19 +3,25 @@ import { db } from '@/lib/db'
 
 export const runtime = 'nodejs'
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const q = req.nextUrl.searchParams.get('q')?.trim() ?? ''
   const chats = await db.chat.findMany({
     orderBy: { updatedAt: 'desc' },
     include: { messages: { orderBy: { createdAt: 'asc' } } },
   })
+  const mapped = chats.map((c) => ({
+    id: c.id,
+    title: c.title,
+    updatedAt: c.updatedAt,
+    messageCount: c.messages.length,
+    preview: c.messages[c.messages.length - 1]?.content.slice(0, 80) ?? '',
+  }))
+  if (!q) return NextResponse.json(mapped)
+  const needle = q.toLowerCase()
   return NextResponse.json(
-    chats.map((c) => ({
-      id: c.id,
-      title: c.title,
-      updatedAt: c.updatedAt,
-      messageCount: c.messages.length,
-      preview: c.messages[c.messages.length - 1]?.content.slice(0, 80) ?? '',
-    }))
+    mapped.filter(
+      (c) => c.title.toLowerCase().includes(needle) || c.preview.toLowerCase().includes(needle)
+    )
   )
 }
 

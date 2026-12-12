@@ -2,7 +2,7 @@ import { db } from '@/lib/db'
 import { openaiAdapter, deepseekAdapter } from './openai'
 import { anthropicAdapter } from './anthropic'
 import { googleAdapter } from './google'
-import type { ProviderAdapter } from './types'
+import type { ProviderAdapter, ModelListOptions } from './types'
 
 export interface ModelDef {
   modelId: string
@@ -17,6 +17,7 @@ export interface ProviderDef {
   name: string
   baseUrl?: string
   adapter: ProviderAdapter
+  listModels(opts: ModelListOptions): Promise<string[]>
   docsUrl: string
   defaultPriority: number
   models: ModelDef[]
@@ -36,11 +37,12 @@ export const PROVIDER_DEFS: ProviderDef[] = [
     name: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
     adapter: openaiAdapter,
+    listModels: (opts) => import('./openai').then((m) => m.listOpenAICompatibleModels(opts)),
     docsUrl: 'https://platform.openai.com/api-keys',
     defaultPriority: 70,
     models: [
-      M('gpt-4o', 'GPT-4o', ['general', 'coding', 'reasoning', 'research'], 2.5, 10),
-      M('gpt-4o-mini', 'GPT-4o mini', ['general', 'fast'], 0.15, 0.6),
+      M('gpt-4o', 'GPT-4o', ['general', 'coding', 'reasoning', 'research', 'creative'], 2.5, 10),
+      M('gpt-4o-mini', 'GPT-4o mini', ['general', 'fast', 'creative'], 0.15, 0.6),
       M('o3-mini', 'o3-mini', ['reasoning', 'math'], 1.1, 4.4),
     ],
   },
@@ -49,10 +51,11 @@ export const PROVIDER_DEFS: ProviderDef[] = [
     name: 'Anthropic (Claude)',
     baseUrl: 'https://api.anthropic.com',
     adapter: anthropicAdapter,
+    listModels: (opts) => import('./anthropic').then((m) => m.listAnthropicModels(opts)),
     docsUrl: 'https://console.anthropic.com/settings/keys',
     defaultPriority: 70,
     models: [
-      M('claude-sonnet-4-20250514', 'Claude Sonnet 4', ['coding', 'reasoning', 'general'], 3, 15),
+      M('claude-sonnet-4-20250514', 'Claude Sonnet 4', ['coding', 'reasoning', 'general', 'creative', 'research'], 3, 15),
       M('claude-3-5-haiku-20241022', 'Claude 3.5 Haiku', ['fast', 'general'], 0.8, 4),
     ],
   },
@@ -61,10 +64,11 @@ export const PROVIDER_DEFS: ProviderDef[] = [
     name: 'Google (Gemini)',
     baseUrl: 'https://generativelanguage.googleapis.com',
     adapter: googleAdapter,
+    listModels: (opts) => import('./google').then((m) => m.listGoogleModels(opts)),
     docsUrl: 'https://aistudio.google.com/app/apikey',
     defaultPriority: 60,
     models: [
-      M('gemini-1.5-pro', 'Gemini 1.5 Pro', ['reasoning', 'research', 'long-context'], 1.25, 5),
+      M('gemini-1.5-pro', 'Gemini 1.5 Pro', ['reasoning', 'research', 'long-context', 'math'], 1.25, 5),
       M('gemini-1.5-flash', 'Gemini 1.5 Flash', ['fast', 'general'], 0.075, 0.3),
     ],
   },
@@ -73,6 +77,7 @@ export const PROVIDER_DEFS: ProviderDef[] = [
     name: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
     adapter: deepseekAdapter,
+    listModels: (opts) => import('./openai').then((m) => m.listOpenAICompatibleModels(opts)),
     docsUrl: 'https://platform.deepseek.com/api_keys',
     defaultPriority: 55,
     models: [
@@ -82,8 +87,8 @@ export const PROVIDER_DEFS: ProviderDef[] = [
   },
 ]
 
-export function getAdapter(slug: string): ProviderAdapter | undefined {
-  return PROVIDER_DEFS.find((p) => p.slug === slug)?.adapter
+export function getProviderDef(slug: string): ProviderDef | undefined {
+  return PROVIDER_DEFS.find((p) => p.slug === slug)
 }
 
 let seeded = false
@@ -93,8 +98,8 @@ export async function ensureSeeded() {
   for (const def of PROVIDER_DEFS) {
     const provider = await db.provider.upsert({
       where: { slug: def.slug },
-      create: { slug: def.slug, name: def.name, priority: def.defaultPriority, enabled: false },
-      update: {},
+      create: { slug: def.slug, name: def.name },
+      update: { name: def.name },
     })
     for (const m of def.models) {
       await db.model.upsert({
@@ -110,11 +115,6 @@ export async function ensureSeeded() {
         update: {},
       })
     }
-    await db.providerState.upsert({
-      where: { providerId: provider.id },
-      create: { providerId: provider.id },
-      update: {},
-    })
   }
   seeded = true
 }

@@ -7,7 +7,10 @@ export interface ModelOption {
   providerName: string;
   label: string;
   modelId: string;
+  providerSlug: string;
 }
+
+export type Mode = "fast" | "max";
 
 export default function Composer({
   value,
@@ -19,6 +22,10 @@ export default function Composer({
   models,
   mode,
   onModeChange,
+  selectedModel,
+  onModelSelect,
+  onFileContent,
+  status,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -27,10 +34,15 @@ export default function Composer({
   streaming: boolean;
   onStop: () => void;
   models: ModelOption[];
-  mode: string;
-  onModeChange: (mode: string) => void;
+  mode: Mode;
+  onModeChange: (mode: Mode) => void;
+  selectedModel: string;
+  onModelSelect: (key: string) => void;
+  onFileContent: (name: string, content: string) => void;
+  status: string | null;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -46,25 +58,77 @@ export default function Composer({
     }
   }
 
+  async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 512 * 1024) {
+      alert("File too large (max 512 KB text).");
+      return;
+    }
+    const text = await file.text();
+    onFileContent(file.name, text);
+  }
+
   return (
     <div className="border-t border-gray-200 bg-white/80 px-4 py-3 backdrop-blur dark:border-gray-800 dark:bg-gray-950/80">
       <div className="mx-auto max-w-3xl">
-        <div className="mb-2 flex items-center gap-2">
+        {status && (
+          <p className="mb-2 flex items-center gap-2 text-xs text-indigo-500 dark:text-indigo-400">
+            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-indigo-400" />
+            {status}
+          </p>
+        )}
+
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <div className="flex rounded-lg border border-gray-200 p-0.5 dark:border-gray-700">
+            <button
+              onClick={() => onModeChange("fast")}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                mode === "fast"
+                  ? "bg-accent text-white"
+                  : "text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+              }`}
+            >
+              ⚡ Fast
+            </button>
+            <button
+              onClick={() => onModeChange("max")}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                mode === "max"
+                  ? "bg-indigo-600 text-white"
+                  : "text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+              }`}
+            >
+              🎯 Max Accuracy
+            </button>
+          </div>
+
           <select
-            value={mode}
-            onChange={(e) => onModeChange(e.target.value)}
+            value={selectedModel}
+            onChange={(e) => onModelSelect(e.target.value)}
             className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-600 outline-none transition-colors focus:border-accent dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
           >
-            <option value="auto">✨ Auto — pick best model</option>
+            <option value="">Model override: Auto</option>
             {models.map((m) => (
               <option key={m.key} value={m.key}>
                 {m.providerName} · {m.label}
               </option>
             ))}
           </select>
-          {mode === "auto" && (
+
+          <input ref={fileRef} type="file" accept=".txt,.md,.json,.csv,.ts,.tsx,.js,.py,.html,.css" onChange={handleFile} className="hidden" />
+          <button
+            onClick={() => fileRef.current?.click()}
+            className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs text-gray-500 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-900"
+            title="Attach a text file (max 512 KB)"
+          >
+            📎 Attach
+          </button>
+
+          {mode === "max" && (
             <span className="hidden text-[11px] text-gray-400 sm:inline">
-              Routing handles fallback automatically
+              Multiple models · independent judge · live verification · synthesis
             </span>
           )}
         </div>
@@ -104,7 +168,8 @@ export default function Composer({
           )}
         </div>
         <p className="mt-1.5 text-center text-[11px] text-gray-400">
-          AI Hub routes your request to the best available provider. Responses can make mistakes.
+          AI Hub routes your request to the best available account. Answers can make mistakes — use Max Accuracy for
+          important questions.
         </p>
       </div>
     </div>

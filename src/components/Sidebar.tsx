@@ -15,6 +15,7 @@ export default function Sidebar({
   onNewChat,
   onSelectChat,
   onDeleteChat,
+  onSearch,
   open,
   onClose,
 }: {
@@ -23,6 +24,7 @@ export default function Sidebar({
   onNewChat: () => void;
   onSelectChat: (id: string) => void;
   onDeleteChat: (id: string) => void;
+  onSearch: (q: string) => void;
   open: boolean;
   onClose: () => void;
 }) {
@@ -64,6 +66,30 @@ export default function Sidebar({
             </svg>
             New chat
           </button>
+        </div>
+
+        <div className="mt-3 px-3">
+          <div className="relative">
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="text"
+              placeholder="Search conversations…"
+              onChange={(e) => onSearch(e.target.value)}
+              className="w-full rounded-lg border border-gray-200 bg-transparent py-1.5 pl-8 pr-2 text-xs outline-none transition-colors focus:border-accent dark:border-gray-800"
+            />
+          </div>
         </div>
 
         <nav className="mt-3 space-y-0.5 px-3 text-sm">
