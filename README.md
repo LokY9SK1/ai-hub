@@ -4,11 +4,15 @@ One intelligent assistant across **Ollama (local), OpenAI (ChatGPT), Anthropic (
 
 ## Features
 
+### Anonymous & authenticated usage
+- **Anonymous mode** — open AI Hub and chat immediately: no registration, no email, no API keys, no payment. Keyless providers (local Ollama) answer, and web research runs through anonymous Wikipedia search (official public API). A single Settings choice ("Provider access") switches between **Anonymous mode**, **My connected providers** (only your own API-key accounts), and **Automatic** (both, with fallback) — Automatic is the default and never requires an account.
+- **Never silently paid** — in every mode, Zero Cost protection (below) applies; anonymous usage can only reach keyless free providers, and manual selection of a keyed or paid provider in Anonymous mode is rejected with an explanation.
+
 ### Free-first & Ollama (local AI)
 - **Zero Cost mode** — enabled by default in Settings. When on, paid providers (OpenAI, Anthropic, DeepSeek, trial-credit platforms) are excluded from routing *and* manual selection is rejected with a clear explanation. No request can ever reach a paid API, and no fallback can silently switch to one. Trial-credit providers (e.g. Cerebras) are treated as paid because their credits expire and a payment method may be charged.
 - **Tier transparency** — every provider is labeled Free / Trial credits / Paid, with a note on its actual quota model and the date the tier was verified against official documentation.
 - **Ollama integration** — connect a local Ollama install (no API key, works offline): installed models with on-disk size and estimated RAM (~1.2 × model size), your hardware summary, per-model hardware-fit recommendations, model suggestions, and one-click model download with live progress (`ollama pull` streaming). Ollama models participate in Fast mode, Max Accuracy mode and fallback like any cloud provider — with $0 cost.
-- **Free search for verification** — Tavily or Brave Search free tiers power the Web search toggle and claim verification.
+- **Free search for verification** — Tavily or Brave Search free tiers power the Web search toggle and claim verification. With no key configured, verification falls back to **anonymous Wikipedia search** (official MediaWiki API, no key, no cost); the verification note always states which search provider ran, so keyed and anonymous verification are clearly distinguishable.
 
 ### Providers & accounts
 - **Multi-account per provider** — connect any number of independently configured accounts per provider (e.g. three OpenAI keys), each with its own name, priority, enable/disable state, base-URL override, and independent usage tracking.
@@ -85,6 +89,8 @@ src/lib/
 ## Known limitations
 
 - **OAuth**: not available for these providers' inference APIs (see note above); API keys only.
+- **Anonymous AI providers**: no major commercial LLM API offers keyless inference, so anonymous mode is limited to genuinely keyless options — local Ollama models. No unofficial "free endpoint" lists are used, and AI Hub never claims anonymous access to a provider that actually requires authentication.
+- **Anonymous search** uses Wikipedia's official public API; it covers encyclopedic topics well but is not a general web index — connect a free Tavily or Brave key for broader coverage.
 - **Voice input** uses the browser's Web Speech API (Chromium browsers, requires the browser's own speech service; no server-side speech processing).
 - **Ollama model pulls** stream progress from your local Ollama server; download speed and disk usage depend entirely on your machine.
 - **Multimodal**: chat is text-only in this version; file attachments are text files inlined as context.

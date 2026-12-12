@@ -1,6 +1,6 @@
 import { classify, routeWithFallback, selectCandidates } from '@/lib/router'
 import type { AccountCandidate } from '@/lib/router'
-import { searchWeb, isSearchConfigured } from '@/lib/research'
+import { searchWeb } from '@/lib/research'
 import type { SearchResult } from '@/lib/research'
 import { judgePrompt, synthesisPrompt } from '@/lib/prompts'
 import type { JudgeVerdict } from '@/lib/prompts'
@@ -118,10 +118,15 @@ function labelOf(c: AccountCandidate): string {
 
 export async function* orchestrate(
   messages: ChatMessage[],
-  opts: { mode: Mode; signal?: AbortSignal; filter?: { providerSlug?: string; modelId?: string } }
+  opts: {
+    mode: Mode
+    signal?: AbortSignal
+    filter?: { providerSlug?: string; modelId?: string }
+    scope?: 'auto' | 'anonymous' | 'mine'
+  }
 ): AsyncGenerator<OrchestrationEvent> {
   const started = Date.now()
-  const { mode, signal } = opts
+  const { mode, signal, scope } = opts
   const { taskType, complexity } = classify(messages)
 
   let totalTokensIn = 0
@@ -135,6 +140,7 @@ export async function* orchestrate(
       complexity,
       limit: 4,
       filter: opts.filter,
+      scope,
     })
     const outcome = await routeWithFallback(messages, { candidates, signal })
     yield {
@@ -183,6 +189,7 @@ export async function* orchestrate(
     distinctProviders: true,
     filter: opts.filter,
     includeUnavailable: true,
+    scope,
   })
   const available = detailed.filter((d) => d.available).map((d) => d.candidate)
   const skipped: Array<{ name: string; reason: string }> = detailed
@@ -196,7 +203,7 @@ export async function* orchestrate(
     })
   }
   if (participants.length === 0) {
-    const fallbackCandidates = await selectCandidates({ taskType, complexity, limit: 1, filter: opts.filter })
+    const fallbackCandidates = await selectCandidates({ taskType, complexity, limit: 1, filter: opts.filter, scope })
     if (fallbackCandidates.length === 0) {
       throw new (await import('@/lib/providers/types').then((m) => m.ProviderError))(
         'No account is currently available. Connect at least one provider account with an API key.',
@@ -272,6 +279,7 @@ export async function* orchestrate(
     complexity: 4,
     limit: 4,
     excludeAccountIds: participants.slice(0, 1).map((p) => p.accountId),
+    scope,
   })
   const judgePick =
     judgeCandidates.find((c) => !participants.some((p) => p.accountId === c.accountId)) ??
@@ -329,14 +337,14 @@ export async function* orchestrate(
     }
   }
 
-  const searchReady = await isSearchConfigured()
   const claims = verdict?.claimsNeedingVerification ?? []
-  const shouldResearch = searchReady && (['current', 'research'].includes(taskType) || claims.length > 0)
+  const shouldResearch = ['current', 'research'].includes(taskType) || claims.length > 0
   if (shouldResearch) {
     const query = claims.length > 0 ? claims.slice(0, 3).join(' ') : question
     yield { type: 'status', text: 'Verifying key claims with web research…' }
     try {
       const outcome = await searchWeb(query.slice(0, 380), signal)
+      const anonymous = outcome.provider.includes('wikipedia')
       analysis.verification = {
         performed: true,
         searchProvider: outcome.provider,
@@ -345,16 +353,15 @@ export async function* orchestrate(
           url: r.url,
           ...(r.publishedDate ? { publishedDate: r.publishedDate } : {}),
         })),
-        note: 'Sources retrieved live from the configured search API. Citations in the answer refer to these results only.',
+        note: anonymous
+          ? 'Verified with anonymous Wikipedia search (official public API, no API key configured). For broader web coverage, add a free Tavily or Brave Search key in Settings. Citations in the answer refer to these results only.'
+          : `Sources retrieved live from ${outcome.provider}. Citations in the answer refer to these results only.`,
       }
     } catch (err) {
       analysis.verification.note = `Web verification was attempted but failed: ${
         err instanceof Error ? err.message.slice(0, 160) : 'unknown error'
       }`
     }
-  } else if (!searchReady) {
-    analysis.verification.note =
-      'Web search is not configured (add a Tavily or Brave API key in Settings). Claims below are evaluated by AI judgment only and were NOT externally verified.'
   } else {
     analysis.verification.note =
       'No external verification was needed for this request (not time-sensitive and the evaluator flagged no verifiable claims).'
@@ -379,6 +386,7 @@ export async function* orchestrate(
     complexity: 4,
     limit: 4,
     filter: { providerSlug: synthPick.providerSlug, modelId: synthPick.modelId },
+    scope,
   })
   const synth = await routeWithFallback(synthMessages, { candidates: synthCandidates, signal })
 

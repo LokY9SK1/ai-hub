@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { getSearchConfig, setSearchConfig, getMaxParticipants, setMaxParticipants, isZeroCostMode, setZeroCostMode } from '@/lib/settings'
+import { getSearchConfig, setSearchConfig, getMaxParticipants, setMaxParticipants, isZeroCostMode, setZeroCostMode, getProviderScope, setProviderScope } from '@/lib/settings'
 import { FREE_PROVIDER_CATALOG } from '@/lib/providers/catalog'
 
 export const runtime = 'nodejs'
@@ -10,6 +10,7 @@ export async function GET() {
   const cfg = await getSearchConfig()
   const maxParticipants = await getMaxParticipants()
   const zeroCost = await isZeroCostMode()
+  const scope = await getProviderScope()
   const providers = await db.provider.findMany({ include: { models: true, accounts: true } })
   const connectedProviders = providers.filter((p) => p.accounts.some((a) => a.encryptedKey && a.enabled))
   return NextResponse.json({
@@ -17,6 +18,7 @@ export async function GET() {
       ? { provider: cfg.provider, connected: true }
       : { provider: null, connected: false },
     zeroCost,
+    providerScope: scope,
     maxParticipants,
     summary: {
       catalogProviders: FREE_PROVIDER_CATALOG.length + 4,
@@ -55,6 +57,15 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'value must be a positive number' }, { status: 400 })
     }
     await setMaxParticipants(n)
+    return NextResponse.json({ ok: true })
+  }
+
+  if (action === 'setProviderScope') {
+    const value = body?.value
+    if (value !== 'auto' && value !== 'anonymous' && value !== 'mine') {
+      return NextResponse.json({ error: 'value must be one of: auto, anonymous, mine' }, { status: 400 })
+    }
+    await setProviderScope(value)
     return NextResponse.json({ ok: true })
   }
 

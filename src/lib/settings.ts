@@ -69,3 +69,21 @@ export async function setZeroCostMode(on: boolean) {
     update: { value: on ? 'true' : 'false' },
   })
 }
+
+export type ProviderScope = 'auto' | 'anonymous' | 'mine'
+
+export async function getProviderScope(): Promise<ProviderScope> {
+  const row = await db.setting.findUnique({ where: { key: 'providerScope' } })
+  if (row && (row.value === 'anonymous' || row.value === 'mine' || row.value === 'auto')) {
+    return row.value
+  }
+  return 'auto'
+}
+
+export async function setProviderScope(scope: ProviderScope) {
+  await db.setting.upsert({
+    where: { key: 'providerScope' },
+    create: { key: 'providerScope', value: scope },
+    update: { value: scope },
+  })
+}

@@ -7,6 +7,7 @@ import ThemeToggle from "@/components/ThemeToggle";
 interface SettingsData {
   search: { provider: string | null; connected: boolean };
   zeroCost: boolean;
+  providerScope: "auto" | "anonymous" | "mine";
   maxParticipants: number;
 }
 
@@ -38,6 +39,27 @@ export default function SettingsPage() {
     setSaved(msg);
     setError(null);
     setTimeout(() => setSaved(null), 2500);
+  }
+
+  async function setScope(value: "auto" | "anonymous" | "mine") {
+    setData((prev) => (prev ? { ...prev, providerScope: value } : prev));
+    const res = await fetch("/api/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "setProviderScope", value }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      setError("Failed to update provider access mode.");
+      load();
+    } else {
+      flash(
+        value === "anonymous"
+          ? "Anonymous mode: only keyless providers (Ollama) will answer."
+          : value === "mine"
+            ? "My connected providers: only accounts with your API keys will answer."
+            : "Automatic mode: all eligible providers together, with fallback."
+      );
+    }
   }
 
   async function setZeroCost(on: boolean) {
@@ -118,6 +140,54 @@ export default function SettingsPage() {
       )}
 
       <section className="mb-5 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-gray-900">
+        <h2 className="text-base font-semibold">Provider access</h2>
+        <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          Choose which providers answer your requests. Registration is never required — Anonymous mode works with no
+          account and no API keys.
+        </p>
+        <div className="mt-3 space-y-2">
+          {[
+            {
+              value: "anonymous" as const,
+              title: "Anonymous mode",
+              desc: "Only keyless providers (Ollama local models) and anonymous search. No API keys, no accounts, no cost.",
+            },
+            {
+              value: "mine" as const,
+              title: "My connected providers",
+              desc: "Only accounts with your own API keys. You control priorities, models and quotas.",
+            },
+            {
+              value: "auto" as const,
+              title: "Automatic (recommended)",
+              desc: "Best available combination: local/keyless providers and your connected accounts together, with automatic fallback.",
+            },
+          ].map((opt) => (
+            <button
+              key={opt.value}
+              onClick={() => setScope(opt.value)}
+              disabled={!data}
+              className={`w-full rounded-xl border p-3 text-left transition-colors disabled:opacity-50 ${
+                data?.providerScope === opt.value
+                  ? "border-accent bg-accent/5"
+                  : "border-gray-200 hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
+              }`}
+            >
+              <p className="flex items-center gap-2 text-sm font-medium">
+                <span
+                  className={`inline-block h-3 w-3 rounded-full border-2 ${
+                    data?.providerScope === opt.value ? "border-accent bg-accent" : "border-gray-300 dark:border-gray-600"
+                  }`}
+                />
+                {opt.title}
+              </p>
+              <p className="mt-1 pl-5 text-xs text-gray-500 dark:text-gray-400">{opt.desc}</p>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="mb-5 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-gray-900">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold">Zero Cost mode</h2>
@@ -189,7 +259,9 @@ export default function SettingsPage() {
           <a href="https://brave.com/search/api/" target="_blank" rel="noreferrer" className="underline">
             brave.com/search/api
           </a>
-          {data?.search.connected ? " — Status: connected" : " — Status: not connected"}
+          {data?.search.connected
+            ? " — Status: connected"
+            : " — Status: not connected. Without a key, web search and claim verification automatically use anonymous Wikipedia search (official public API, no key, no cost)."}
         </p>
       </section>
 

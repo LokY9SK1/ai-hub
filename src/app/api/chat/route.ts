@@ -5,8 +5,8 @@ import type { Mode } from '@/lib/orchestrator'
 import { ProviderError } from '@/lib/providers/types'
 import type { ChatMessage } from '@/lib/providers/types'
 import { ensureSeeded } from '@/lib/providers/registry'
-import { isSearchConfigured, searchWeb } from '@/lib/research'
-import { isZeroCostMode } from '@/lib/settings'
+import { searchWeb } from '@/lib/research'
+import { isZeroCostMode, getProviderScope } from '@/lib/settings'
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -28,10 +28,20 @@ export async function POST(req: NextRequest) {
   await ensureSeeded()
 
   const zeroCost = await isZeroCostMode()
+  const scope = await getProviderScope()
   if (zeroCost && manualProvider) {
     const provider = await db.provider.findUnique({ where: { slug: manualProvider } })
     if (provider?.paid) {
       return new Response(JSON.stringify({ error: 'Zero Cost mode is enabled: this provider is paid and cannot be used. Disable Zero Cost mode in Settings to allow it.' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+  }
+  if (scope === 'anonymous' && manualProvider) {
+    const provider = await db.provider.findUnique({ where: { slug: manualProvider } })
+    if (!provider?.noKeyRequired) {
+      return new Response(JSON.stringify({ error: 'Anonymous mode is enabled: this provider requires an API key. Switch to "My connected providers" or "Automatic" in Settings, or use a keyless provider such as Ollama.' }), {
         status: 400,
         headers: { 'Content-Type': 'application/json' },
       })
@@ -76,33 +86,35 @@ export async function POST(req: NextRequest) {
 
       try {
         if (webSearch) {
-          if (await isSearchConfigured()) {
-            send('status', { text: 'Searching the web for supporting sources…' })
-            try {
-              const outcome = await searchWeb(message, req.signal)
-              if (outcome.results.length > 0) {
-                const context = outcome.results
-                  .map((r, i) => `[${i + 1}] ${r.title}\n${r.url}\n${r.snippet}`)
-                  .join('\n\n')
-                messages.push({
-                  role: 'system',
-                  content: `Web search results for the user's question (cite sources you use by their [n] number; if a claim is not supported by these results, say so explicitly):\n\n${context}`,
-                })
-                send('status', { text: `Found ${outcome.results.length} web sources.` })
-              } else {
-                send('status', { text: 'Web search returned no results; continuing without sources.' })
-              }
-            } catch {
-              send('status', { text: 'Web search failed; continuing without sources.' })
+          send('status', { text: 'Searching the web for supporting sources…' })
+          try {
+            const outcome = await searchWeb(message, req.signal)
+            if (outcome.results.length > 0) {
+              const context = outcome.results
+                .map((r, i) => `[${i + 1}] ${r.title}\n${r.url}\n${r.snippet}`)
+                .join('\n\n')
+              messages.push({
+                role: 'system',
+                content: `Web search results for the user's question (cite sources you use by their [n] number; if a claim is not supported by these results, say so explicitly):\n\n${context}`,
+              })
+              const anonymous = outcome.provider.includes('wikipedia')
+              send('status', {
+                text: `Found ${outcome.results.length} source(s) via ${outcome.provider}${
+                  anonymous ? ' (no API key needed). Add a free Tavily or Brave key in Settings for broader web coverage.' : '.'
+                }`,
+              })
+            } else {
+              send('status', { text: 'Web search returned no results; continuing without sources.' })
             }
-          } else {
-            send('status', { text: 'Web search is not configured. Add a free Tavily or Brave Search API key in Settings to enable it.' })
+          } catch {
+            send('status', { text: 'Web search failed; continuing without sources.' })
           }
         }
 
         const events = orchestrate(messages, {
           mode,
           signal: req.signal,
+          scope,
           filter: manualProvider ? { providerSlug: manualProvider, modelId: manualModel } : undefined,
         })
 

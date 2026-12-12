@@ -75,6 +75,7 @@ export async function selectCandidates(opts: {
   distinctProviders?: boolean
   filter?: { providerSlug?: string; modelId?: string }
   excludeAccountIds?: string[]
+  scope?: 'auto' | 'anonymous' | 'mine'
 }): Promise<AccountCandidate[]>
 
 export async function selectCandidates(
@@ -86,6 +87,7 @@ export async function selectCandidates(
     filter?: { providerSlug?: string; modelId?: string }
     excludeAccountIds?: string[]
     includeUnavailable?: false
+    scope?: 'auto' | 'anonymous' | 'mine'
   }
 ): Promise<AccountCandidate[]>
 export async function selectCandidates(
@@ -97,6 +99,7 @@ export async function selectCandidates(
     filter?: { providerSlug?: string; modelId?: string }
     excludeAccountIds?: string[]
     includeUnavailable: true
+    scope?: 'auto' | 'anonymous' | 'mine'
   }
 ): Promise<Array<{ candidate: AccountCandidate; available: boolean; reason?: string }>>
 export async function selectCandidates(opts: {
@@ -107,17 +110,21 @@ export async function selectCandidates(opts: {
   filter?: { providerSlug?: string; modelId?: string }
   excludeAccountIds?: string[]
   includeUnavailable?: boolean
+  scope?: 'auto' | 'anonymous' | 'mine'
 }): Promise<
   | AccountCandidate[]
   | Array<{ candidate: AccountCandidate; available: boolean; reason?: string }>
 > {
   const { taskType, complexity, filter } = opts
   const excluded = new Set(opts.excludeAccountIds ?? [])
-  const zeroCost = await import('@/lib/settings').then((m) => m.isZeroCostMode())
+  const settings = await import('@/lib/settings')
+  const zeroCost = await settings.isZeroCostMode()
+  const scope = opts.scope ?? (await settings.getProviderScope())
   const providers = await db.provider.findMany({
     where: {
       ...(filter?.providerSlug ? { slug: filter.providerSlug } : {}),
       ...(zeroCost && !filter?.providerSlug ? { paid: false } : {}),
+      ...(scope === 'anonymous' && !filter?.providerSlug ? { noKeyRequired: true } : {}),
       ...(opts.includeUnavailable
         ? {}
         : {
@@ -147,6 +154,9 @@ export async function selectCandidates(opts: {
       } else if (!hasKey) {
         accountAvailable = false
         accountReason = 'no API key connected'
+      } else if (scope === 'mine' && !account.encryptedKey) {
+        accountAvailable = false
+        accountReason = '"My connected providers" mode: only accounts with your own API keys are used'
       } else if (!account.enabled) {
         accountAvailable = false
         accountReason = 'account disabled'
