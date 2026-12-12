@@ -1,0 +1,90 @@
+// AI Hub — Prisma schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./db/aihub.db"
+}
+
+model Provider {
+  id            String        @id @default(cuid())
+  slug          String        @unique
+  name          String
+  enabled       Boolean       @default(true)
+  priority      Int           @default(50)
+  encryptedKey  String?
+  keyHint       String?
+  baseUrl       String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  models        Model[]
+  usageEvents   UsageEvent[]
+  providerState ProviderState?
+}
+
+model Model {
+  id         String   @id @default(cuid())
+  providerId String
+  modelId    String
+  label      String
+  enabled    Boolean  @default(true)
+  costPer1kIn  Float    @default(0)
+  costPer1kOut Float    @default(0)
+  strengths  String   @default("general")
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, modelId])
+}
+
+model ProviderState {
+  id            String   @id @default(cuid())
+  providerId    String   @unique
+  provider      Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  tokensIn      Int      @default(0)
+  tokensOut     Int      @default(0)
+  cost          Float    @default(0)
+  requests      Int      @default(0)
+  failures      Int      @default(0)
+  circuitOpen   Boolean  @default(false)
+  cooldownUntil DateTime?
+  updatedAt     DateTime @updatedAt
+}
+
+model Chat {
+  id        String    @id @default(cuid())
+  title     String    @default("New chat")
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  messages  Message[]
+}
+
+model Message {
+  id          String   @id @default(cuid())
+  chatId      String
+  chat        Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  role        String
+  content     String
+  provider    String?
+  model       String?
+  routedReason String?
+  tokensIn    Int      @default(0)
+  tokensOut   Int      @default(0)
+  cost        Float    @default(0)
+  latencyMs   Int      @default(0)
+  createdAt   DateTime @default(now())
+}
+
+model UsageEvent {
+  id         String   @id @default(cuid())
+  providerId String
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  modelId    String
+  tokensIn   Int      @default(0)
+  tokensOut  Int      @default(0)
+  cost       Float    @default(0)
+  success    Boolean  @default(true)
+  createdAt  DateTime @default(now())
+}
