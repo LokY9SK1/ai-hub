@@ -1,5 +1,6 @@
 import { spawn } from 'child_process'
 import path from 'path'
+import { promises as fs } from 'fs'
 
 /**
  * Command execution sandbox for the Agent tool. Pure parsing + a process
@@ -50,12 +51,52 @@ export function resolveAllowedCommand(workspace: string, tokens: string[]): { cm
   )
 }
 
-function resolveInside(workspace: string, relative: string): string {
+export function resolveInside(workspace: string, relative: string): string {
   const target = path.resolve(workspace, relative)
   if (target !== workspace && !target.startsWith(workspace + path.sep)) {
     throw new Error('Path escapes the workspace')
   }
   return target
+}
+
+/**
+ * Workspace path containment for agent file tools. Resolves `..` segments
+ * and rejects anything outside the workspace root.
+ */
+export function safeWorkspacePath(workspace: string, relative: string): string {
+  return resolveInside(workspace, relative)
+}
+
+/**
+ * Symlink-traversal protection: if the target exists, its real path (after
+ * resolving any symlinks, including symlinked parent directories) must still
+ * be inside the real workspace. Missing targets pass; the caller's own
+ * containment check on the lexical path applies.
+ */
+export async function assertRealPathInside(workspace: string, target: string): Promise<void> {
+  try {
+    const real = await fs.realpath(target)
+    const realWorkspace = await fs.realpath(workspace)
+    if (real !== realWorkspace && !real.startsWith(realWorkspace + path.sep)) {
+      throw new Error('Path escapes the workspace via a symbolic link')
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('escapes the workspace')) throw err
+  }
+}
+
+export async function listFilesRecursive(root: string, dir = '', depth = 0): Promise<string[]> {
+  if (depth > 5) return []
+  const entries = await fs.readdir(path.join(root, dir), { withFileTypes: true })
+  const files: string[] = []
+  for (const e of entries) {
+    if (e.name.startsWith('.')) continue
+    if (e.isSymbolicLink()) continue
+    const rel = dir ? path.join(dir, e.name) : e.name
+    if (e.isDirectory()) files.push(...(await listFilesRecursive(root, rel, depth + 1)))
+    else files.push(rel)
+  }
+  return files
 }
 
 export async function runCommand(

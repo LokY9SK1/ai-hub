@@ -5,7 +5,7 @@ import { completeOnce, selectCandidates } from '@/lib/orchestrator'
 import type { ChatMessage } from '@/lib/providers/types'
 import { parseJsonSafe } from '@/lib/providers/types'
 import { fetchPage, multiSearch } from '@/lib/research'
-import { runCommand } from '@/lib/agent-commands'
+import { runCommand, safeWorkspacePath, assertRealPathInside, listFilesRecursive } from '@/lib/agent-commands'
 
 export type AgentPermission = 'readonly' | 'ask' | 'authorized'
 
@@ -21,40 +21,6 @@ export interface AgentEvent {
   summary?: string
   message?: string
 }
-
-function safeWorkspacePath(workspace: string, relative: string): string {
-  const target = path.resolve(workspace, relative)
-  if (target !== workspace && !target.startsWith(workspace + path.sep)) {
-    throw new Error('Path escapes the workspace')
-  }
-  return target
-}
-
-async function assertRealPathInside(workspace: string, target: string): Promise<void> {
-  try {
-    const real = await fs.realpath(target)
-    const realWorkspace = await fs.realpath(workspace)
-    if (real !== realWorkspace && !real.startsWith(realWorkspace + path.sep)) {
-      throw new Error('Path escapes the workspace via a symbolic link')
-    }
-  } catch (err) {
-    if (err instanceof Error && err.message.includes('escapes the workspace')) throw err
-  }
-}
-
-async function listFilesRecursive(root: string, dir = '', depth = 0): Promise<string[]> {
-  if (depth > 5) return []
-  const entries = await fs.readdir(path.join(root, dir), { withFileTypes: true })
-  const files: string[] = []
-  for (const e of entries) {
-    if (e.name.startsWith('.')) continue
-    const rel = dir ? path.join(dir, e.name) : e.name
-    if (e.isDirectory()) files.push(...(await listFilesRecursive(root, rel, depth + 1)))
-    else files.push(rel)
-  }
-  return files
-}
-
 
 interface ToolContext {
   workspace: string

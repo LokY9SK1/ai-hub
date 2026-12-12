@@ -111,7 +111,9 @@ export function renderConversationPdf(title: string, dateLabel: string, turns: A
   const bodyW = PAGE_W - 2 * MARGIN_X
   const lines: TextLine[] = []
 
-  lines.push({ text: toLatin1(title), font: 'bold', size: 17, gapBefore: 0 })
+  for (const l of wrapText(toLatin1(title), 17, true, bodyW)) {
+    lines.push({ text: l, font: 'bold', size: 17, gapBefore: 0 })
+  }
   lines.push({ text: toLatin1(`Exported from AI Hub on ${dateLabel}`), font: 'regular', size: 9, gapBefore: 6 })
 
   for (const turn of turns) {

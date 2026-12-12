@@ -1,6 +1,8 @@
 import { getSearchConfig, getSearchApiKey } from '@/lib/settings'
 import { ProviderError } from '@/lib/providers/types'
 import { assertPublicHost } from '@/lib/netguard'
+import { secureRequest } from '@/lib/secure-http'
+import type { SecureHttpResponse } from '@/lib/secure-http'
 
 export interface SearchResult {
   title: string
@@ -330,7 +332,7 @@ export async function fetchPage(rawUrl: string, signal?: AbortSignal): Promise<F
   signal?.addEventListener('abort', onOuterAbort, { once: true })
   try {
     let currentUrl = url.toString()
-    let res: Response | null = null
+    let res: SecureHttpResponse | null = null
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       let hopUrl: URL
       try {
@@ -342,11 +344,7 @@ export async function fetchPage(rawUrl: string, signal?: AbortSignal): Promise<F
         throw new PageFetchError('Only http(s) URLs are allowed')
       }
       await assertPublicHost(hopUrl.hostname)
-      const hopRes = await fetch(hopUrl.toString(), {
-        headers: { 'User-Agent': PAGE_UA, Accept: 'text/html,application/xhtml+xml,text/plain' },
-        redirect: 'manual',
-        signal: controller.signal,
-      })
+      const hopRes = await secureRequest(hopUrl.toString(), { signal: controller.signal, maxBytes: MAX_PAGE_BYTES, timeoutMs: 15_000 })
       if (hopRes.status >= 300 && hopRes.status < 400) {
         const location = hopRes.headers.get('location')
         if (!location) throw new PageFetchError(`Redirect without location (${hopRes.status})`, hopRes.status)
@@ -365,8 +363,7 @@ export async function fetchPage(rawUrl: string, signal?: AbortSignal): Promise<F
     if (!res.ok) throw new PageFetchError(`Page returned ${res.status}`, res.status)
     const contentType = res.headers.get('content-type') ?? ''
     if (!/text\/|xml|json/.test(contentType)) throw new PageFetchError(`Unsupported content type: ${contentType}`)
-    const buf = await res.arrayBuffer()
-    if (buf.byteLength > MAX_PAGE_BYTES) throw new PageFetchError('Page too large to analyze')
+    const buf = res.body
     const html = new TextDecoder().decode(buf)
 
     const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)
@@ -394,8 +391,7 @@ export async function fetchPage(rawUrl: string, signal?: AbortSignal): Promise<F
 
     const page: FetchedPage = {
       url: url.toString(),
-      finalUrl: res.url || url.toString(),
-      title,
+      finalUrl: res.url || url.toString(),      title,
       text: cleaned.slice(0, 20_000),
       publishedDate: dateCandidates[0] ?? null,
       fetchedAt: new Date().toISOString(),
