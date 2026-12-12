@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
         paid: entry.kind === 'trial',
         tier: entry.kind === 'trial' ? 'trial' : 'free',
         tierNote: entry.notes,
-        verifiedAt: entry.verifiedAt,
+        verifiedAt: new Date(entry.verifiedAt),
       },
     })
   }

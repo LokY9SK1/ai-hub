@@ -42,6 +42,8 @@ interface ProviderData {
   notes: string | null;
   defaultBaseUrl: string | null;
   catalog: string | null;
+  authType?: string;
+  authNote?: string;
   models: ProviderModel[];
   accounts: AccountData[];
 }
@@ -270,6 +272,11 @@ export default function AccountsPage() {
                   </div>
                 </div>
                 {p.notes && <p className="mt-1 text-xs text-gray-400">{p.notes}</p>}
+                <p className="mt-1 text-[11px] text-gray-400 dark:text-gray-500">
+                  {p.authType === "local"
+                    ? "🔒 Local authentication — no account, key, or registration needed."
+                    : "🔑 API-key authentication" + (p.authNote ? ` — ${p.authNote}` : "")}
+                </p>
 
                 {showAdd === p.id && (
                   <div className="mt-4 rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-950">

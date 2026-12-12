@@ -105,6 +105,13 @@ src/lib/
 
 **Adding a provider:** implement the `ProviderAdapter` interface (stream + optional listModels) and add a `ProviderDef` to the registry — or, for OpenAI-compatible services, just add a custom provider in the UI.
 
+## Zero-setup behavior
+
+- **Ollama auto-provisioning**: on first request the app creates the local Ollama provider's account automatically and imports your installed models (`ollama pull` a model and it appears; the check is TTL-cached, so new models show up within about a minute). No registration, API key, or manual setup is needed to chat.
+- **On-demand model discovery**: if a connected account has no models yet (e.g. discovery was interrupted), the router retries discovery automatically before reporting an error.
+- **Specific errors, not dead ends**: when no model is available the API explains exactly why — no accounts configured (with Ollama setup steps), accounts blocked by Zero Cost mode, connected accounts with no discovered models, accounts cooling down after failures, or scope filtering (e.g. "My connected providers" excludes keyless Ollama). When every attempt failed on an unreachable local Ollama server, the error includes install/start instructions.
+- **Authentication types** are labeled per provider in the UI: `Local` (Ollama — no credentials) vs `API key` (encrypted at rest; consumer subscriptions and OAuth sign-in do not grant access to these providers' inference APIs — this is a provider-side limitation, stated on each provider card).
+
 ## Known limitations
 
 - **OAuth**: not available for these providers' inference APIs (see note above); API keys only. Agent workspaces never touch browser cookies or session tokens.

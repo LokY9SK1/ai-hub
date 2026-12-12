@@ -207,8 +207,9 @@ export async function* orchestrate(
   if (participants.length === 0) {
     const fallbackCandidates = await selectCandidates({ taskType, complexity, limit: 1, filter: opts.filter, scope })
     if (fallbackCandidates.length === 0) {
+      const { explainNoCandidates } = await import('@/lib/router')
       throw new (await import('@/lib/providers/types').then((m) => m.ProviderError))(
-        'No account is currently available. Connect at least one provider account with an API key.',
+        await explainNoCandidates(scope),
         503
       )
     }

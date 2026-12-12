@@ -26,17 +26,25 @@ export async function GET() {
     orderBy: [{ custom: 'asc' }, { name: 'asc' }],
   })
   return NextResponse.json(
-    providers.map((p) => ({
-      id: p.id,
-      slug: p.slug,
-      name: p.name,
-      custom: p.custom,
-      paid: p.paid,
-      tier: p.tier,
-      tierNote: p.tierNote,
-      verifiedAt: p.verifiedAt,
-      noKeyRequired: p.noKeyRequired,
-      notes: p.notes,
+    providers.map((p) => {
+      const authType = p.noKeyRequired ? 'local' : 'api-key'
+      const authNote =
+        p.slug === 'ollama'
+          ? 'Runs locally against your own Ollama server. No account, key, or registration needed.'
+          : 'Official API-key authentication. None of the major providers (OpenAI, Google, Anthropic, DeepSeek) offer OAuth or consumer-subscription access for inference APIs — a free or paid API key from the provider console is required. API keys are encrypted at rest and never exposed.'
+      return {
+        id: p.id,
+        slug: p.slug,
+        name: p.name,
+        custom: p.custom,
+        paid: p.paid,
+        tier: p.tier,
+        tierNote: p.tierNote,
+        verifiedAt: p.verifiedAt,
+        noKeyRequired: p.noKeyRequired,
+        authType,
+        authNote,
+        notes: p.notes,
       defaultBaseUrl: p.baseUrl,
       catalog:
         (!p.custom && PROVIDER_DEFS.find((d) => d.slug === p.slug)?.docsUrl) ??
@@ -70,10 +78,10 @@ export async function GET() {
         cooldownUntil: a.cooldownUntil,
         lastRateInfo: a.lastRateInfo ? JSON.parse(a.lastRateInfo) : null,
       })),
-    }))
+      }
+    })
   )
 }
-
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null)
   const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 60) : ''
@@ -95,7 +103,7 @@ export async function POST(req: NextRequest) {
       paid,
       tier: paid ? 'paid' : 'free',
       tierNote: paid ? null : 'Custom provider marked free by the user; verify against official documentation.',
-      verifiedAt: new Date().toISOString().slice(0, 10),
+      verifiedAt: new Date(),
       baseUrl: baseUrl.replace(/\/$/, ''),
       notes: typeof body?.notes === 'string' ? body.notes.slice(0, 500) : null,
     },

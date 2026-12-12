@@ -61,7 +61,8 @@ async function askLLM(
     scope: (opts.scope as 'auto' | 'anonymous' | 'mine' | undefined) ?? 'auto',
   })
   if (candidates.length === 0) {
-    throw new Error('No AI model is available for research. Connect an account or start Ollama.')
+    const { explainNoCandidates } = await import('@/lib/router')
+    throw new Error(await explainNoCandidates(opts.scope))
   }
   const completion = await completeOnce(messages, candidates, opts.signal, opts.onStatus)
   return completion.text

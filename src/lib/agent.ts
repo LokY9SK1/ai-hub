@@ -106,7 +106,10 @@ const DESTRUCTIVE_TOOLS = new Set(['delete_file', 'run_command'])
 
 async function askLLM(messages: ChatMessage[], scope: string | undefined, signal?: AbortSignal, onStatus?: (t: string) => void): Promise<string> {
   const candidates = await selectCandidates({ taskType: 'reasoning', complexity: 4, limit: 3, scope: (scope as 'auto' | 'anonymous' | 'mine' | undefined) ?? 'auto' })
-  if (candidates.length === 0) throw new Error('No AI model is available for the agent. Connect an account or start Ollama.')
+  if (candidates.length === 0) {
+    const { explainNoCandidates } = await import('@/lib/router')
+    throw new Error(await explainNoCandidates(scope))
+  }
   const completion = await completeOnce(messages, candidates, signal, onStatus)
   return completion.text
 }

@@ -2,10 +2,15 @@ import { db } from '@/lib/db'
 import { PROVIDER_DEFS } from '@/lib/providers/registry'
 import { openAICompatibleAdapter } from '@/lib/providers/openai'
 import { decryptSecret } from '@/lib/crypto'
+import { ensureOllamaReady, isOllamaReachableCached } from '@/lib/ollama'
 import { ProviderError, estimateTokens } from '@/lib/providers/types'
 import type { ChatMessage, StreamChunk, RateInfo } from '@/lib/providers/types'
 
 export type TaskType = 'coding' | 'math' | 'reasoning' | 'creative' | 'research' | 'current' | 'general'
+
+const AUTO_DISCOVERY_TTL_MS = 2 * 60_000
+let lastAutoDiscoveryAt = 0
+let autoDiscoveryRunning = false
 
 const SIGNALS: Array<[TaskType, RegExp, number]> = [
   ['coding', /```|\bfunction\b|\bclass\b|\bbug\b|error|stack trace|typescript|javascript|python|\bcode\b|refactor|compile|regex|api endpoint|\bsql\b|\bcss\b|\bhtml\b|debug/i, 4],
@@ -120,6 +125,15 @@ export async function selectCandidates(opts: {
   const settings = await import('@/lib/settings')
   const zeroCost = await settings.isZeroCostMode()
   const scope = opts.scope ?? (await settings.getProviderScope())
+
+  // Keep the keyless local Ollama provider usable without manual setup:
+  // guarantees its account row exists and syncs installed models (TTL-guarded).
+  if (!filter?.providerSlug) {
+    try {
+      await ensureOllamaReady()
+    } catch {}
+  }
+
   const providers = await db.provider.findMany({
     where: {
       ...(filter?.providerSlug ? { slug: filter.providerSlug } : {}),
@@ -238,7 +252,33 @@ export async function selectCandidates(opts: {
 
   if (opts.includeUnavailable) return rows
 
-  const candidates = rows.filter((r) => r.available).map((r) => r.candidate)
+  let candidates = rows.filter((r) => r.available).map((r) => r.candidate)
+
+  // Last-resort recovery: if connected keyed accounts exist but their
+  // provider has no discovered models yet (e.g. a freshly connected catalog
+  // provider), run model discovery once now instead of failing with a
+  // misleading "no account available" error. TTL- and recursion-guarded.
+  if (candidates.length === 0 && !filter?.providerSlug && !autoDiscoveryRunning && Date.now() - lastAutoDiscoveryAt > AUTO_DISCOVERY_TTL_MS) {
+    const recoverable = await db.provider.count({
+      where: {
+        accounts: { some: { encryptedKey: { not: null }, enabled: true } },
+        models: { none: {} },
+      },
+    })
+    if (recoverable > 0) {
+      lastAutoDiscoveryAt = Date.now()
+      autoDiscoveryRunning = true
+      try {
+        const { discoverAllModels } = await import('@/lib/discovery')
+        await discoverAllModels()
+        candidates = (await selectCandidates(opts)) as AccountCandidate[]
+      } catch {
+      } finally {
+        autoDiscoveryRunning = false
+      }
+    }
+  }
+
   const chosen: AccountCandidate[] = []
   const seenProviders = new Set<string>()
   if (opts.distinctProviders) {
@@ -255,6 +295,87 @@ export async function selectCandidates(opts: {
     if (opts.limit && chosen.length >= opts.limit) break
   }
   return opts.limit ? chosen.slice(0, opts.limit) : chosen
+}
+
+/**
+ * Builds a precise, actionable explanation for why no candidate is currently
+ * available, instead of the generic "connect an account" error. Distinguishes
+ * not-connected, Zero-Cost-blocked, undiscovered-models, disabled, cooling
+ * down, and scope-limited situations, and includes Ollama setup instructions
+ * when the keyless local provider is not reachable.
+ */
+export async function explainNoCandidates(scope?: string): Promise<string> {
+  const settings = await import('@/lib/settings')
+  const zeroCost = await settings.isZeroCostMode()
+  const effectiveScope = scope ?? (await settings.getProviderScope())
+
+  const providers = await db.provider.findMany({
+    include: { accounts: true, models: { where: { enabled: true } } },
+  })
+
+  const ollama = providers.find((p) => p.slug === 'ollama')
+  const ollamaReachable = isOllamaReachableCached()
+  const ollamaHint =
+    ollama && ollamaReachable === false
+      ? ' Ollama is not reachable right now — start it with `ollama serve` and install a model with `ollama pull llama3.2` (free, local, no account needed), then try again.'
+      : ''
+
+  const connectedAccounts = providers.flatMap((p) =>
+    p.accounts.filter((a) => a.enabled && (a.encryptedKey || p.noKeyRequired))
+  )
+
+  if (connectedAccounts.length === 0) {
+    return (
+      'No provider accounts are connected yet. You can chat without any account: install Ollama locally ' +
+      '(free, keyless, no registration) and run `ollama serve` + `ollama pull llama3.2`' +
+      (ollamaHint || ' — AI Hub will detect it automatically.') +
+      ' Alternatively, connect a provider account with an API key in Settings → Providers.'
+    )
+  }
+
+  const problems: string[] = []
+  const zeroCostBlocked = providers.filter((p) => zeroCost && p.paid && p.accounts.some((a) => a.enabled && a.encryptedKey))
+  if (zeroCostBlocked.length > 0) {
+    problems.push(
+      `Zero Cost mode is ON, so paid provider(s) ${zeroCostBlocked.map((p) => p.name).join(', ')} are blocked even though an account is connected. Disable Zero Cost in Settings to use them (they bill your account), or use a free provider.`
+    )
+  }
+  const noModels = providers.filter(
+    (p) => p.accounts.some((a) => a.enabled && a.encryptedKey) && p.models.length === 0 && !(zeroCost && p.paid)
+  )
+  if (noModels.length > 0) {
+    problems.push(
+      `Connected account(s) on ${noModels.map((p) => p.name).join(', ')} have no usable models yet — model discovery may have failed (check the API key and connection on the Providers page).`
+    )
+  }
+  const cooling = providers.flatMap((p) => p.accounts.filter((a) => a.circuitOpen)).slice(0, 3)
+  if (cooling.length > 0) {
+    problems.push(
+      `${cooling.length} account(s) are temporarily cooling down after repeated failures (e.g. ${cooling[0].name}${cooling[0].cooldownUntil ? `, until ${cooling[0].cooldownUntil.toISOString()}` : ''}). Use "Reset circuit" on the Providers page.`
+    )
+  }
+  const disabled = providers.flatMap((p) => p.accounts.filter((a) => !a.enabled && (a.encryptedKey || p.noKeyRequired)))
+  if (disabled.length > 0) {
+    problems.push(`${disabled.length} connected account(s) are disabled — enable them on the Providers page.`)
+  }
+  if (effectiveScope === 'anonymous') {
+    const keyed = providers.filter((p) => p.accounts.some((a) => a.enabled && a.encryptedKey) && !p.noKeyRequired)
+    if (keyed.length > 0 && (!ollama || ollama.models.length === 0)) {
+      problems.push(
+        'Anonymous mode only uses keyless providers. Your connected keyed accounts are ignored in this mode; switch to "My connected providers" or "Automatic" in Settings, or start Ollama for keyless local models.'
+      )
+    }
+  }
+  if (effectiveScope === 'mine') {
+    const keylessOnly = providers.filter((p) => p.noKeyRequired && p.accounts.some((a) => a.enabled && !a.encryptedKey))
+    if (keylessOnly.length > 0 && !providers.some((p) => p.accounts.some((a) => a.enabled && a.encryptedKey))) {
+      problems.push('"My connected providers" mode only uses accounts with your own API keys; local Ollama is excluded in this mode. Switch to "Automatic" in Settings to include it.')
+    }
+  }
+  if (problems.length === 0) {
+    return 'Connected accounts exist but none could serve this request right now. Check provider status on the Providers page, or try again in a moment.'
+  }
+  return `No model is currently available: ${problems.join(' ')}${ollamaHint}`
 }
 
 const FAILURE_THRESHOLD = 3
@@ -425,10 +546,7 @@ export async function routeWithFallback(
 ): Promise<RouteOutcome> {
   const { candidates, signal } = opts
   if (candidates.length === 0) {
-    throw new ProviderError(
-      'No account is currently available. Connect at least one provider account with an API key, or wait for cooldowns to expire.',
-      503
-    )
+    throw new ProviderError(await explainNoCandidates(), 503)
   }
 
   const fallbacks: string[] = []
@@ -484,8 +602,11 @@ export async function routeWithFallback(
     }
   }
 
-  throw new ProviderError(
-    `All available accounts failed. Attempts: ${fallbacks.join(' | ') || 'none'}`,
-    502
-  )
+  let message = `All available accounts failed. Attempts: ${fallbacks.join(' | ') || 'none'}`
+  if (fallbacks.length > 0 && fallbacks.every((f) => f.startsWith('Ollama (local)')) && fallbacks.every((f) => /fetch failed|ECONNREFUSED|ENOTFOUND|timeout/i.test(f))) {
+    message +=
+      ' — the local Ollama server could not be reached. Install it from https://ollama.com, start it with "ollama serve", ' +
+      'pull a model with "ollama pull llama3.2:1b", and make sure it is running on http://localhost:11434.'
+  }
+  throw new ProviderError(message, 502)
 }

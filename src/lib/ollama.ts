@@ -154,3 +154,69 @@ export async function ollamaModelSuggestionQuery(baseUrl: string | null | undefi
   const needle = q.toLowerCase()
   return models.filter((m) => m.name.toLowerCase().includes(needle))
 }
+
+let ollamaSetupState: { checkedAt: number; reachable: boolean } | null = null
+const OLLAMA_SETUP_TTL_MS = 30_000
+
+export interface OllamaSetupResult {
+  reachable: boolean
+  accountEnsured: boolean
+  modelsSynced: number
+}
+
+/**
+ * Makes the keyless local Ollama provider actually usable without any manual
+ * setup: guarantees an enabled Account row exists for the seeded "ollama"
+ * provider (the router only considers providers that have at least one
+ * account) and imports the locally installed models into the model catalog.
+ * TTL-guarded so it is safe to call on the routing hot path. Never throws.
+ */
+export async function ensureOllamaReady(force = false): Promise<OllamaSetupResult> {
+  const now = Date.now()
+  if (!force && ollamaSetupState && now - ollamaSetupState.checkedAt < OLLAMA_SETUP_TTL_MS) {
+    return { reachable: ollamaSetupState.reachable, accountEnsured: false, modelsSynced: 0 }
+  }
+  ollamaSetupState = { checkedAt: now, reachable: false }
+  const result: OllamaSetupResult = { reachable: false, accountEnsured: false, modelsSynced: 0 }
+  try {
+    const { ensureSeeded } = await import('@/lib/providers/registry')
+    await ensureSeeded()
+    const provider = await (await import('@/lib/db')).db.provider.findUnique({ where: { slug: 'ollama' } })
+    if (!provider) return result
+    const account = await (await import('@/lib/db')).db.account.findFirst({ where: { providerId: provider.id } })
+    if (!account) {
+      await (await import('@/lib/db')).db.account.create({
+        data: { providerId: provider.id, name: 'Local Ollama', enabled: true, priority: 80 },
+      })
+      result.accountEnsured = true
+    }
+    const models = await listOllamaModels((provider.baseUrl ?? OLLAMA_BASE_URL).replace(/\/v1\/?$/, ''))
+    result.reachable = true
+    ollamaSetupState.reachable = true
+    const db = (await import('@/lib/db')).db
+    const existing = await db.model.findMany({ where: { providerId: provider.id } })
+    const known = new Set(existing.map((m) => m.modelId))
+    for (const m of models) {
+      if (!m.name || known.has(m.name)) continue
+      await db.model.create({
+        data: {
+          providerId: provider.id,
+          modelId: m.name,
+          label: m.name,
+          strengths: 'general,local',
+          costPer1kIn: 0,
+          costPer1kOut: 0,
+        },
+      })
+      result.modelsSynced++
+    }
+  } catch {
+    result.reachable = false
+    ollamaSetupState.reachable = false
+  }
+  return result
+}
+
+export function isOllamaReachableCached(): boolean | null {
+  return ollamaSetupState ? ollamaSetupState.reachable : null
+}
